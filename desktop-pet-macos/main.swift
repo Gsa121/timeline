@@ -1,0 +1,235 @@
+import AppKit
+import SwiftUI
+import UserNotifications
+import WebKit
+import UniformTypeIdentifiers
+
+@MainActor final class PetModel: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+    @Published var message = "你好呀，我是小序。\n我会陪你工作，到时间提醒你做下一件事。"
+    @Published var bubble = true
+    @Published var enabled = UserDefaults.standard.object(forKey: "reminders") as? Bool ?? true
+    @Published var sound = UserDefaults.standard.object(forKey: "sound") as? Bool ?? false
+    @Published var syncStatus = "日程保存在本机"
+    @Published var scheduleSummary = "还没有日程，点击「日程设置」导入 Carl 的安排。"
+    var store = AgendaStore(days: [])
+    var shown: ScheduledBlock?
+    var snooze: (ScheduledBlock, Date)?
+    var timer: Timer?
+    var openSettings: (() -> Void)?
+    let file: URL
+    var sent: Set<String>
+    var completed: Set<String>
+
+    override init() {
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("CarlPet", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        file = folder.appendingPathComponent("agenda.json")
+        sent = Set(UserDefaults.standard.stringArray(forKey: "sent") ?? [])
+        completed = Set(UserDefaults.standard.stringArray(forKey: "completed") ?? [])
+        super.init()
+        UNUserNotificationCenter.current().delegate = self
+        let initial = (try? Data(contentsOf: file)) ?? Bundle.main.url(forResource: "initial-agenda", withExtension: "json").flatMap { try? Data(contentsOf: $0) }
+        if let data = initial { do { try accept(data, merge: false); describeNext() } catch { message = "日程暂时读不出来，请在设置中重新导入。" } }
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        RunLoop.main.add(timer!, forMode: .common)
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.tick() }
+    }
+    func accept(_ data: Data, merge: Bool) throws {
+        guard data.count <= 2_000_000 else { throw NSError(domain: "CarlPet", code: 2, userInfo: [NSLocalizedDescriptionKey: "日程文件过大。"] ) }
+        var next = try AgendaClock.validate(JSONDecoder().decode(AgendaStore.self, from: data))
+        if merge {
+            let dates = Set(next.days.map(\.date))
+            next.days = store.days.filter { !dates.contains($0.date) } + next.days
+            next = try AgendaClock.validate(next)
+        }
+        let encoded = try JSONEncoder().encode(next)
+        try encoded.write(to: file, options: .atomic)
+        store = next
+        let count = next.days.reduce(0) { $0 + $1.blocks.count }
+        scheduleSummary = "已保存 \(next.days.count) 天、\(count) 个时间块（北京时间）。"
+    }
+    func requestNotifications() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            DispatchQueue.main.async { self.message = granted ? "系统通知也准备好啦。\n我会在桌面气泡和通知中提醒你。" : "没关系，我仍会用桌面气泡提醒你。\n需要系统通知时，可到系统设置中允许。"; self.bubble = true }
+        }
+    }
+    func say(_ value: String) { message = value; bubble = true }
+    func describeNext() {
+        let now = Date(), all = AgendaClock.scheduled(store)
+        if let active = all.first(where: { $0.start <= now && now < $0.end }) {
+            shown = active; say("现在专心做「\(active.block.title)」吧。\n\(active.block.start)—\(active.block.end)\(active.block.note.isEmpty ? "" : "\n" + active.block.note)")
+        } else if let next = all.first(where: { $0.start > now }) {
+            shown = nil; let day = next.date == AgendaClock.today() ? "今天" : next.date
+            say("下一件是「\(next.block.title)」。\n\(day) \(next.block.start) 开始，我会提醒你。")
+        } else { shown = nil; say(store.days.isEmpty ? "还没收到日程呢。\n让 Carl 排好后，在设置里导入给我吧。" : "接下来没有安排啦。\n休息一下，也可以请 Carl 更新日程。") }
+    }
+    func announce(_ item: ScheduledBlock, test: Bool = false) {
+        shown = test ? nil : item
+        say(test ? "叮！这是一条测试提醒。\n到时间时，我就会这样叫你。" : "到时间啦！\n该开始「\(item.block.title)」了。\n\(item.block.start)—\(item.block.end)\(item.block.note.isEmpty ? "" : "\n" + item.block.note)")
+        if sound { NSSound(named: "Glass")?.play() }
+        let content = UNMutableNotificationContent(); content.title = test ? "小序 · 测试提醒" : "小序 · 该开始啦"; content.body = test ? "我会在每个时间块开始时提醒你。" : "\(item.block.start)—\(item.block.end) \(item.block.title)"
+        if sound { content.sound = .default }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: test ? "carlpet-test" : item.key, content: content, trigger: nil)) { _ in }
+    }
+    func testReminder() {
+        announce(ScheduledBlock(date: AgendaClock.today(), block: AgendaBlock(id: "test", start: "08:30", end: "09:00", title: "测试", note: "", kind: "focus")), test: true)
+    }
+    func tick() {
+        guard enabled else { return }
+        let now = Date()
+        if let (item, when) = snooze, when <= now { snooze = nil; if item.end > now && !completed.contains(item.key) { announce(item) } }
+        for item in AgendaClock.due(store, now: now) where !sent.contains(item.key) && !completed.contains(item.key) {
+            sent.insert(item.key); UserDefaults.standard.set(Array(sent.sorted().suffix(2000)), forKey: "sent"); announce(item)
+        }
+    }
+    func snoozeFive() {
+        guard let item = shown else { describeNext(); return }
+        snooze = (item, Date().addingTimeInterval(300)); say("好，5 分钟后再叫你。\n如果这个时间块已经结束，就不再打扰。")
+    }
+    func finish() {
+        guard let item = shown else { describeNext(); return }
+        completed.insert(item.key); UserDefaults.standard.set(Array(completed.sorted().suffix(2000)), forKey: "completed"); shown = nil; snooze = nil
+        say("做得好，又完成了一件事！\n喝口水，下一段时间我会继续提醒你。")
+    }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) { completionHandler([.banner, .sound]) }
+}
+
+struct LittlePet: View {
+    @State private var bob = false
+    var body: some View {
+        ZStack {
+            Ellipse().fill(Color.black.opacity(0.10)).frame(width: 105, height: 14).offset(y: 66)
+            ZStack {
+                Ellipse().fill(Color(red: 0.45, green: 0.69, blue: 0.50)).frame(width: 42, height: 22).rotationEffect(.degrees(-40)).offset(x: -14, y: -66)
+                Ellipse().fill(Color(red: 0.30, green: 0.56, blue: 0.40)).frame(width: 38, height: 20).rotationEffect(.degrees(30)).offset(x: 15, y: -68)
+                RoundedRectangle(cornerRadius: 5).fill(Color(red: 0.38, green: 0.57, blue: 0.39)).frame(width: 7, height: 27).offset(y: -55)
+                Ellipse().fill(Color(red: 0.93, green: 0.95, blue: 0.85)).frame(width: 128, height: 113).overlay(Ellipse().stroke(Color.white.opacity(0.9), lineWidth: 3))
+                Ellipse().fill(Color(red: 0.88, green: 0.92, blue: 0.76)).frame(width: 44, height: 21).rotationEffect(.degrees(-22)).offset(x: -59, y: 22)
+                Ellipse().fill(Color(red: 0.88, green: 0.92, blue: 0.76)).frame(width: 44, height: 21).rotationEffect(.degrees(22)).offset(x: 59, y: 22)
+                HStack(spacing: 25) { Capsule().frame(width: 7, height: 12); Capsule().frame(width: 7, height: 12) }.foregroundColor(Color(red: 0.19, green: 0.31, blue: 0.25)).offset(y: -4)
+                HStack(spacing: 48) { Ellipse().frame(width: 19, height: 10); Ellipse().frame(width: 19, height: 10) }.foregroundColor(Color(red: 0.92, green: 0.66, blue: 0.59).opacity(0.65)).offset(y: 12)
+                Text("⌣").font(.system(size: 26, weight: .medium)).foregroundColor(Color(red: 0.19, green: 0.31, blue: 0.25)).offset(y: 12)
+                HStack(spacing: 34) { Ellipse().frame(width: 26, height: 14); Ellipse().frame(width: 26, height: 14) }.foregroundColor(Color(red: 0.58, green: 0.73, blue: 0.48)).offset(y: 56)
+            }.offset(y: bob ? -5 : 1)
+        }.frame(width: 180, height: 170).onAppear { withAnimation(.easeInOut(duration: 2.3).repeatForever(autoreverses: true)) { bob = true } }
+    }
+}
+struct PetView: View {
+    @ObservedObject var model: PetModel
+    var body: some View {
+        VStack(spacing: 2) {
+            Spacer(minLength: 2)
+            if model.bubble {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack { Text("小序 · 你的日程搭子").font(.system(size: 11, weight: .medium)).foregroundColor(.secondary); Spacer(); Button { model.bubble = false } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("收起气泡") }
+                    Text(model.message).font(.system(size: 14)).lineSpacing(5).lineLimit(6).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    if model.shown != nil { HStack { Button("完成啦") { model.finish() }; Button("5 分钟后") { model.snoozeFive() } }.controlSize(.small) }
+                    HStack { Button("接下来呢？") { model.describeNext() }; Spacer(); Button("日程设置") { model.openSettings?() } }.buttonStyle(.borderless).font(.system(size: 11))
+                }.padding(16).frame(width: 300).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.75), lineWidth: 1)).shadow(color: .black.opacity(0.10), radius: 8, y: 3)
+                Image(systemName: "arrowtriangle.down.fill").foregroundColor(Color(nsColor: .windowBackgroundColor)).font(.system(size: 15)).offset(y: -4)
+            }
+            LittlePet().onTapGesture { if model.bubble { model.bubble = false } else { model.describeNext() } }.help("点我说话；拖动可移动桌宠")
+            HStack(spacing: 16) { Text(model.enabled ? "小序陪着你" : "提醒已暂停").font(.system(size: 10)); Button { model.openSettings?() } label: { Image(systemName: "gearshape") }.buttonStyle(.plain).accessibilityLabel("打开日程设置") }.foregroundColor(.secondary).padding(.bottom, 8)
+        }.padding(10).frame(width: 340, height: 460)
+    }
+}
+
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
+    var panel: NSPanel!
+    var settings: NSWindow?
+    var status: NSStatusItem!
+    var webWindow: NSWindow?
+    var webView: WKWebView?
+    var syncTimer: Timer?
+    var syncing = false
+    let model = PetModel()
+    func applicationDidFinishLaunching(_ notification: Foundation.Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 460), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isFloatingPanel = true; panel.level = .floating; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]; panel.hidesOnDeactivate = false
+        panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = false; panel.isMovableByWindowBackground = true
+        panel.contentView = NSHostingView(rootView: PetView(model: model))
+        if let screen = NSScreen.main { panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - 360, y: screen.visibleFrame.minY + 20)) }
+        panel.orderFrontRegardless(); model.openSettings = { [weak self] in self?.showSettings() }
+        status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        status.button?.image = NSImage(systemSymbolName: "leaf.fill", accessibilityDescription: "小序桌宠")
+        let menu = NSMenu(); menu.addItem(withTitle: "显示小序", action: #selector(showPet), keyEquivalent: ""); menu.addItem(withTitle: "日程设置", action: #selector(showSettings), keyEquivalent: ","); menu.addItem(withTitle: "测试提醒", action: #selector(test), keyEquivalent: ""); menu.addItem(.separator()); menu.addItem(withTitle: "退出小序", action: #selector(quit), keyEquivalent: "q")
+        for item in menu.items { item.target = self }; status.menu = menu
+        let savedURL = UserDefaults.standard.string(forKey: "feedURL") ?? Bundle.main.object(forInfoDictionaryKey: "CarlAgendaURL") as? String ?? ""
+        if !savedURL.isEmpty { connect(savedURL, show: false) }
+        syncTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.pullCloud() }
+        model.tick()
+    }
+    @objc func showPet() { panel.orderFrontRegardless(); model.describeNext() }
+    @objc func quit() { NSApp.terminate(nil) }
+    @objc func test() { panel.orderFrontRegardless(); model.testReminder() }
+    @objc func showSettings() {
+        if settings == nil {
+            let view = SettingsView(model: model, importFile: { [weak self] in self?.importAgenda() }, connect: { [weak self] url in self?.connect(url, show: true) })
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 470), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+            window.title = "小序 · 日程设置"; window.isReleasedWhenClosed = false; window.contentView = NSHostingView(rootView: view); window.center(); settings = window
+        }
+        NSApp.activate(ignoringOtherApps: true); settings?.makeKeyAndOrderFront(nil)
+    }
+    func importAgenda() {
+        let picker = NSOpenPanel(); picker.allowedContentTypes = [.json]; picker.allowsMultipleSelection = false
+        if picker.runModal() == .OK, let url = picker.url {
+            do { try model.accept(Data(contentsOf: url), merge: true); model.syncStatus = "已从文件导入"; model.describeNext() }
+            catch { model.syncStatus = "导入失败：\(error.localizedDescription)" }
+        }
+    }
+    func connect(_ value: String, show: Bool) {
+        guard let url = URL(string: value), url.scheme == "https", url.host != nil, url.user == nil, url.password == nil else { model.syncStatus = "请输入不含账号密码的 HTTPS 日程页地址。"; return }
+        UserDefaults.standard.set(value, forKey: "feedURL")
+        webWindow?.close()
+        let web = WKWebView(frame: .zero); web.navigationDelegate = self; webView = web
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 740), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.title = "小序 · 云端日程（请登录 Devin 后保持连接）"; window.isReleasedWhenClosed = false; window.contentView = web; webWindow = window; window.center()
+        if show { NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil) }
+        web.load(URLRequest(url: url)); model.syncStatus = "正在连接；若需登录，请点击连接日程页。"
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { pullCloud() }
+    func pullCloud() {
+        guard !syncing, let web = webView, let current = web.url,
+              let source = URL(string: UserDefaults.standard.string(forKey: "feedURL") ?? ""), current.host == source.host, current.scheme == source.scheme, current.port == source.port else { return }
+        syncing = true
+        web.callAsyncJavaScript("const r = await fetch('/api/agenda', {cache:'no-store'}); if (!r.ok) throw new Error('连接失败'); return await r.text();", arguments: [:], in: nil, in: .page) { [weak self] outcome in
+            guard let self = self else { return }; self.syncing = false
+            guard case .success(let result) = outcome, let json = result as? String, let data = json.data(using: .utf8) else { self.model.syncStatus = "云端未同步；请连接日程页完成登录。本机提醒仍运行。"; return }
+            do {
+                let remote = try JSONDecoder().decode(AgendaStore.self, from: data)
+                if remote.revision != self.model.store.revision || remote.revision == nil { try self.model.accept(data, merge: false) }
+                self.model.syncStatus = "云端已连接 · 每 30 秒同步一次"; self.model.tick()
+            } catch { self.model.syncStatus = "云端未同步，可能需要登录；继续使用本机日程。" }
+        }
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: PetModel
+    var importFile: () -> Void
+    var connect: (String) -> Void
+    @State private var feedURL = UserDefaults.standard.string(forKey: "feedURL") ?? Bundle.main.object(forInfoDictionaryKey: "CarlAgendaURL") as? String ?? ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 17) {
+            Text("你好，我是小序。").font(.system(size: 24, weight: .semibold))
+            Text("我住在桌面上，按 Carl 排好的日程提醒你。点角色说话，拖动角色移动位置。").font(.system(size: 12)).foregroundColor(.secondary)
+            Toggle("开启到点气泡提醒", isOn: $model.enabled).onChange(of: model.enabled) { UserDefaults.standard.set($0, forKey: "reminders") }
+            Toggle("播放轻提示音", isOn: $model.sound).onChange(of: model.sound) { UserDefaults.standard.set($0, forKey: "sound") }
+            HStack { Button("允许系统通知") { model.requestNotifications() }; Button("测试提醒") { model.testReminder() } }
+            Divider()
+            Text(model.scheduleSummary).font(.system(size: 12))
+            Button("导入 Carl 的日程 JSON…", action: importFile)
+            TextField("HTTPS 云端日程页地址（可选）", text: $feedURL).textFieldStyle(.roundedBorder)
+            HStack { Button("连接日程页 / 登录") { connect(feedURL) }; Text(model.syncStatus).font(.system(size: 10)).foregroundColor(.secondary) }
+            Text("云端日程由 Carl 更新，连接后自动同步；未连接时可导入文件。断网使用上次保存的日程。电脑休眠或退出小序后不能准时提醒；唤醒仅补发 10 分钟内仍在进行的任务。所有时间为北京时间。").font(.system(size: 10)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }.padding(26).frame(width: 500, height: 470)
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.run()
