@@ -51,6 +51,19 @@ enum AgendaClock {
         }
         return store
     }
+    static func merge(current: AgendaStore, incoming: AgendaStore, replacing extra: Set<String> = [], now: Date = Date()) throws -> AgendaStore {
+        let replaced = Set(incoming.days.map(\.date)).union(extra)
+        var next = incoming
+        next.days = (current.days.filter { !replaced.contains($0.date) } + incoming.days).sorted { $0.date < $1.date }
+        let today = today(now)
+        while try next.days.count > 366 || JSONEncoder().encode(next).count > 2_000_000 {
+            guard let oldest = next.days.first, oldest.date < today else {
+                throw NSError(domain: "CarlPet", code: 2, userInfo: [NSLocalizedDescriptionKey: "日程太多，请删减后再导入。"])
+            }
+            next.days.removeFirst()
+        }
+        return try validate(next)
+    }
     static func scheduled(_ store: AgendaStore) -> [ScheduledBlock] {
         store.days.flatMap { day in day.blocks.map { ScheduledBlock(date: day.date, block: $0) } }.sorted { $0.start < $1.start }
     }

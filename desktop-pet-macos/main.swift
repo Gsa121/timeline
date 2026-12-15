@@ -34,21 +34,16 @@ import UniformTypeIdentifiers
         RunLoop.main.add(timer!, forMode: .common)
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
     }
-    func accept(_ data: Data, merge: Bool) throws {
-        guard data.count <= 2_000_000 else { throw NSError(domain: "CarlPet", code: 2, userInfo: [NSLocalizedDescriptionKey: "日程文件过大。"] ) }
-        var next = try AgendaClock.validate(JSONDecoder().decode(AgendaStore.self, from: data))
-        if merge {
-            let dates = Set(next.days.map(\.date))
-            next.days = store.days.filter { !dates.contains($0.date) } + next.days
-            next = try AgendaClock.validate(next)
-        }
-        if merge, let cutoff = Calendar.current.date(byAdding: .day, value: -60, to: Date()).map({ AgendaClock.today($0) }) {
-            next.days = next.days.filter { $0.date >= cutoff }
-        }
+    func accept(_ data: Data, merge: Bool, fromCloud: Bool = false) throws {
+        guard data.count <= 2_000_000 else { throw NSError(domain: "CarlPet", code: 2, userInfo: [NSLocalizedDescriptionKey: "日程文件过大。"]) }
+        let incoming = try AgendaClock.validate(JSONDecoder().decode(AgendaStore.self, from: data))
+        let incomingDates = Set(incoming.days.map(\.date))
+        let previousCloud = Set(UserDefaults.standard.stringArray(forKey: "cloudDates") ?? [])
+        let next = try AgendaClock.merge(current: merge ? store : AgendaStore(days: []), incoming: incoming, replacing: fromCloud ? previousCloud : [])
         let encoded = try JSONEncoder().encode(next)
-        guard encoded.count <= 2_000_000 else { throw NSError(domain: "CarlPet", code: 2, userInfo: [NSLocalizedDescriptionKey: "合并后日程过大，请删减后再导入。"] ) }
         try encoded.write(to: file, options: .atomic)
         store = next
+        if fromCloud { UserDefaults.standard.set(Array(incomingDates).sorted(), forKey: "cloudDates") }
         let count = next.days.reduce(0) { $0 + $1.blocks.count }
         scheduleSummary = "已保存 \(next.days.count) 天、\(count) 个时间块（北京时间）。"
     }
@@ -211,7 +206,7 @@ struct PetView: View {
             guard case .success(let result) = outcome, let json = result as? String, let data = json.data(using: .utf8) else { self.model.syncStatus = "云端未同步；请连接日程页完成登录。本机提醒仍运行。"; self.retryTicks = 10; return }
             do {
                 let remote = try JSONDecoder().decode(AgendaStore.self, from: data)
-                if remote.revision != self.model.store.revision || remote.revision == nil { try self.model.accept(data, merge: true) }
+                if remote.revision != self.model.store.revision || remote.revision == nil { try self.model.accept(data, merge: true, fromCloud: true) }
                 self.model.syncStatus = "云端已连接 · 每 30 秒同步一次"; self.model.tick()
             } catch { self.model.syncStatus = "云端未同步，可能需要登录；继续使用本机日程。" }
         }
