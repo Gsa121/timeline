@@ -63,5 +63,5 @@ export async function createAgendaServer({ dataFile = process.env.AGENDA_DATA_FI
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const server = await createAgendaServer();
-  server.listen(Number(process.env.PORT || 3000), '0.0.0.0', () => console.log(`Agenda ready on port ${server.address().port}`));
+  server.listen(Number(process.env.PORT || 3000), process.env.HOST || '127.0.0.1', () => console.log(`Agenda ready on port ${server.address().port}`));
 }
