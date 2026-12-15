@@ -232,16 +232,16 @@ struct PetView: View {
             guard case .success(let result) = outcome, let json = result as? String, let data = json.data(using: .utf8) else { self.model.syncStatus = "云端未同步；请连接日程页完成登录。本机提醒仍运行。"; self.retryTicks = 10; return }
             do {
                 let remote = try JSONDecoder().decode(AgendaStore.self, from: data)
-                if remote.revision != self.model.store.revision || remote.revision == nil { try self.model.accept(data, merge: true, fromCloud: true) }
-                self.model.syncStatus = "云端日程已存到本机 · 回执发送中"
-                self.sendReceipt(web, revision: remote.revision)
+                try self.model.accept(data, merge: true, fromCloud: true)
+                if let revision = remote.revision { self.model.syncStatus = "云端日程已存到本机 · 回执发送中"; self.sendReceipt(web, revision: revision) }
+                else { self.model.syncStatus = "云端日程已存到本机 · 云端未给版本号，未发回执" }
                 if self.model.needsLogin { self.model.setNeedsLogin(false); self.webWindow?.close(); self.model.say("云端日程连上啦。\n之后我每 30 秒自动同步一次。") }
                 self.model.tick()
             } catch { self.model.syncStatus = "云端未同步，可能需要登录；继续使用本机日程。" }
         }
     }
-    func sendReceipt(_ web: WKWebView, revision: String?) {
-        let receipt: [String: Any] = ["deviceId": PetModel.deviceId, "revision": revision ?? NSNull(), "remindersEnabled": model.enabled, "appVersion": "1.1.0"]
+    func sendReceipt(_ web: WKWebView, revision: String) {
+        let receipt: [String: Any] = ["deviceId": PetModel.deviceId, "revision": revision, "remindersEnabled": model.enabled, "appVersion": "1.1.0"]
         guard let body = try? JSONSerialization.data(withJSONObject: receipt), let text = String(data: body, encoding: .utf8) else { return }
         web.callAsyncJavaScript("const r = await fetch('/api/sync-receipt', {method: 'POST', cache: 'no-store', headers: {'Content-Type': 'application/json'}, body}); return r.ok;", arguments: ["body": text], in: nil, in: .page) { [weak self] outcome in
             guard let self = self else { return }
