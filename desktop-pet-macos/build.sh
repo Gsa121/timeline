@@ -4,6 +4,7 @@ cd "$(dirname "$0")"
 ARCH="${ARCH:-$(uname -m)}"
 case "$ARCH" in arm64|x86_64) ;; *) echo "ARCH must be arm64 or x86_64" >&2; exit 1 ;; esac
 APP="$PWD/build/$ARCH/CarlPet.app"
+rm -rf "$APP" "$PWD/build/CarlPet-$ARCH.zip"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 xcrun swiftc -O -swift-version 5 -target "$ARCH-apple-macos13.0" AgendaCore.swift main.swift -o "$APP/Contents/MacOS/CarlPet" -framework AppKit -framework SwiftUI -framework UserNotifications -framework WebKit
 cp Info.plist "$APP/Contents/Info.plist"

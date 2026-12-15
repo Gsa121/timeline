@@ -42,7 +42,11 @@ import UniformTypeIdentifiers
             next.days = store.days.filter { !dates.contains($0.date) } + next.days
             next = try AgendaClock.validate(next)
         }
+        if merge, let cutoff = Calendar.current.date(byAdding: .day, value: -60, to: Date()).map({ AgendaClock.today($0) }) {
+            next.days = next.days.filter { $0.date >= cutoff }
+        }
         let encoded = try JSONEncoder().encode(next)
+        guard encoded.count <= 2_000_000 else { throw NSError(domain: "CarlPet", code: 2, userInfo: [NSLocalizedDescriptionKey: "合并后日程过大，请删减后再导入。"] ) }
         try encoded.write(to: file, options: .atomic)
         store = next
         let count = next.days.reduce(0) { $0 + $1.blocks.count }
@@ -55,7 +59,7 @@ import UniformTypeIdentifiers
     }
     func say(_ value: String) { message = value; bubble = true }
     func describeNext() {
-        let now = Date(), all = AgendaClock.scheduled(store)
+        let now = Date(), all = AgendaClock.scheduled(store).filter { !completed.contains($0.key) }
         if let active = all.first(where: { $0.start <= now && now < $0.end }) {
             shown = active; say("现在专心做「\(active.block.title)」吧。\n\(active.block.start)—\(active.block.end)\(active.block.note.isEmpty ? "" : "\n" + active.block.note)")
         } else if let next = all.first(where: { $0.start > now }) {
@@ -142,6 +146,7 @@ struct PetView: View {
     var webView: WKWebView?
     var syncTimer: Timer?
     var syncing = false
+    var retryTicks = 0
     let model = PetModel()
     func applicationDidFinishLaunching(_ notification: Foundation.Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -149,7 +154,8 @@ struct PetView: View {
         panel.isFloatingPanel = true; panel.level = .floating; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]; panel.hidesOnDeactivate = false
         panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = false; panel.isMovableByWindowBackground = true
         panel.contentView = NSHostingView(rootView: PetView(model: model))
-        if let screen = NSScreen.main { panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - 360, y: screen.visibleFrame.minY + 20)) }
+        if !panel.setFrameUsingName("CarlPetPanel"), let screen = NSScreen.main { panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - 360, y: screen.visibleFrame.minY + 20)) }
+        panel.setFrameAutosaveName("CarlPetPanel")
         panel.orderFrontRegardless(); model.openSettings = { [weak self] in self?.showSettings() }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.image = NSImage(systemSymbolName: "leaf.fill", accessibilityDescription: "小序桌宠")
@@ -189,16 +195,23 @@ struct PetView: View {
         web.load(URLRequest(url: url)); model.syncStatus = "正在连接；若需登录，请点击连接日程页。"
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { pullCloud() }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { cloudUnavailable() }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { cloudUnavailable() }
+    func cloudUnavailable() { model.syncStatus = "云端暂时连不上，继续使用本机日程提醒。" }
     func pullCloud() {
-        guard !syncing, let web = webView, let current = web.url,
-              let source = URL(string: UserDefaults.standard.string(forKey: "feedURL") ?? ""), current.host == source.host, current.scheme == source.scheme, current.port == source.port else { return }
+        guard !syncing, let web = webView, let source = URL(string: UserDefaults.standard.string(forKey: "feedURL") ?? "") else { return }
+        guard let current = web.url, current.host == source.host, current.scheme == source.scheme, current.port == source.port else {
+            retryTicks += 1
+            if retryTicks >= 10, !web.isLoading, webWindow?.isVisible != true { retryTicks = 0; web.load(URLRequest(url: source)) }
+            return
+        }
         syncing = true
         web.callAsyncJavaScript("const r = await fetch('/api/agenda', {cache:'no-store'}); if (!r.ok) throw new Error('连接失败'); return await r.text();", arguments: [:], in: nil, in: .page) { [weak self] outcome in
             guard let self = self else { return }; self.syncing = false
-            guard case .success(let result) = outcome, let json = result as? String, let data = json.data(using: .utf8) else { self.model.syncStatus = "云端未同步；请连接日程页完成登录。本机提醒仍运行。"; return }
+            guard case .success(let result) = outcome, let json = result as? String, let data = json.data(using: .utf8) else { self.model.syncStatus = "云端未同步；请连接日程页完成登录。本机提醒仍运行。"; self.retryTicks = 10; return }
             do {
                 let remote = try JSONDecoder().decode(AgendaStore.self, from: data)
-                if remote.revision != self.model.store.revision || remote.revision == nil { try self.model.accept(data, merge: false) }
+                if remote.revision != self.model.store.revision || remote.revision == nil { try self.model.accept(data, merge: true) }
                 self.model.syncStatus = "云端已连接 · 每 30 秒同步一次"; self.model.tick()
             } catch { self.model.syncStatus = "云端未同步，可能需要登录；继续使用本机日程。" }
         }
