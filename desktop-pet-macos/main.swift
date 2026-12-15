@@ -30,9 +30,9 @@ import UniformTypeIdentifiers
         UNUserNotificationCenter.current().delegate = self
         let initial = (try? Data(contentsOf: file)) ?? Bundle.main.url(forResource: "initial-agenda", withExtension: "json").flatMap { try? Data(contentsOf: $0) }
         if let data = initial { do { try accept(data, merge: false); describeNext() } catch { message = "日程暂时读不出来，请在设置中重新导入。" } }
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         RunLoop.main.add(timer!, forMode: .common)
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.tick() }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
     }
     func accept(_ data: Data, merge: Bool) throws {
         guard data.count <= 2_000_000 else { throw NSError(domain: "CarlPet", code: 2, userInfo: [NSLocalizedDescriptionKey: "日程文件过大。"] ) }
@@ -157,7 +157,7 @@ struct PetView: View {
         for item in menu.items { item.target = self }; status.menu = menu
         let savedURL = UserDefaults.standard.string(forKey: "feedURL") ?? Bundle.main.object(forInfoDictionaryKey: "CarlAgendaURL") as? String ?? ""
         if !savedURL.isEmpty { connect(savedURL, show: false) }
-        syncTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in self?.pullCloud() }
+        syncTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.pullCloud() } }
         model.tick()
     }
     @objc func showPet() { panel.orderFrontRegardless(); model.describeNext() }
@@ -229,7 +229,9 @@ struct SettingsView: View {
     }
 }
 
-let app = NSApplication.shared
-let delegate = AppDelegate()
-app.delegate = delegate
-app.run()
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.run()
+}
