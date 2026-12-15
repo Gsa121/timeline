@@ -43,7 +43,8 @@ import UniformTypeIdentifiers
         let encoded = try JSONEncoder().encode(next)
         try encoded.write(to: file, options: .atomic)
         store = next
-        if fromCloud { UserDefaults.standard.set(Array(incomingDates).sorted(), forKey: "cloudDates") }
+        let cloudDates = fromCloud ? incomingDates : (merge ? previousCloud.subtracting(incomingDates) : [])
+        UserDefaults.standard.set(Array(cloudDates).sorted(), forKey: "cloudDates")
         let count = next.days.reduce(0) { $0 + $1.blocks.count }
         scheduleSummary = "已保存 \(next.days.count) 天、\(count) 个时间块（北京时间）。"
     }
