@@ -1,4 +1,4 @@
-import { TIMEZONE, KINDS, chinaDate, shiftDate, at, minutes, validateDay, activeBlock, upcomingBlock, dueBlocks, reminderKey } from './domain.mjs';
+import { TIMEZONE, KINDS, chinaDate, shiftDate, at, minutes, validDate, validateDay, activeBlock, upcomingBlock, dueBlocks, reminderKey } from './domain.mjs';
 
 const $ = id => document.getElementById(id);
 const memory = new Map();
@@ -7,9 +7,10 @@ const write = (key, value) => { memory.set(key, value); try { localStorage.setIt
 const text = (tag, value, className) => { const node = document.createElement(tag); node.textContent = value; if (className) node.className = className; return node; };
 const dateLabel = date => new Intl.DateTimeFormat('zh-CN', { timeZone: TIMEZONE, month: 'long', day: 'numeric', weekday: 'long' }).format(new Date(at(date, '12:00')));
 let store = { days: [], revision: '' };
-let selected = chinaDate();
+const requestedDate = new URL(location.href).searchParams.get('date');
+let selected = validDate(requestedDate) ? requestedDate : chinaDate();
 let initialLoad = true;
-let followToday = true;
+let followToday = selected === chinaDate();
 let lastToday = chinaDate();
 let lastMinute = '';
 let toastTimeout;
@@ -149,7 +150,7 @@ async function refresh() {
     store = nextStore;
     if (initialLoad) {
       const today = chinaDate();
-      if (!store.days.find(d => d.date === today && d.blocks.length)) selected = store.days.find(d => d.date > today && d.blocks.length)?.date || today;
+      if (!validDate(requestedDate) && !store.days.find(d => d.date === today && d.blocks.length)) selected = store.days.find(d => d.date > today && d.blocks.length)?.date || today;
       initialLoad = false;
     }
     $('connection-error').hidden = true;
@@ -217,7 +218,7 @@ $('next').onclick = () => { selected = shiftDate(selected, 1); followToday = fal
 $('today').onclick = () => { selected = chinaDate(); followToday = true; renderBlocks(); };
 $('refresh').onclick = refresh;
 $('dismiss-toast').onclick = () => { $('toast').hidden = true; };
-$('compact').onclick = () => { const url = new URL(location.href); url.searchParams.set('compact', '1'); const popup = window.open(url, 'agenda-focus', 'popup,width=460,height=760'); if (!popup) toast('小窗未打开', '请允许此网站弹出窗口，或直接把浏览器窗口缩小。'); };
+$('compact').onclick = () => { const url = new URL(location.href); url.searchParams.set('compact', '1'); url.searchParams.set('date', selected); const popup = window.open(url, 'agenda-focus', 'popup,width=460,height=760'); if (!popup) toast('小窗未打开', '请允许此网站弹出窗口，或直接把浏览器窗口缩小。'); };
 if (new URL(location.href).searchParams.has('compact')) document.body.classList.add('compact');
 window.addEventListener('storage', () => { reminderUI(); $('sound').checked = read('sound') === 'yes'; renderBlocks(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { reminderUI(); refresh(); } });
