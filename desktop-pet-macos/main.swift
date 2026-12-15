@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Combine
 import UserNotifications
 import WebKit
 import UniformTypeIdentifiers
@@ -16,6 +17,12 @@ import UniformTypeIdentifiers
     var snooze: (ScheduledBlock, Date)?
     var timer: Timer?
     var openSettings: (() -> Void)?
+    var openLogin: (() -> Void)?
+    @Published var needsLogin = false
+    static let deviceId: String = {
+        if let id = UserDefaults.standard.string(forKey: "deviceId") { return id }
+        let id = UUID().uuidString; UserDefaults.standard.set(id, forKey: "deviceId"); return id
+    }()
     let file: URL
     var sent: Set<String>
     var completed: Set<String>
@@ -55,6 +62,11 @@ import UniformTypeIdentifiers
         }
     }
     func say(_ value: String) { message = value; bubble = true }
+    func setNeedsLogin(_ value: Bool) {
+        guard value != needsLogin else { return }
+        needsLogin = value
+        if value { say("云端日程需要登录（或登录已过期）。\n点「去登录」登录 Devin；登录前我继续按本机日程提醒你。") }
+    }
     func describeNext() {
         let now = Date(), all = AgendaClock.scheduled(store).filter { !completed.contains($0.key) }
         if let active = all.first(where: { $0.start <= now && now < $0.end }) {
@@ -124,13 +136,14 @@ struct PetView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack { Text("小序 · 你的日程搭子").font(.system(size: 11, weight: .medium)).foregroundColor(.secondary); Spacer(); Button { model.bubble = false } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("收起气泡") }
                     Text(model.message).font(.system(size: 14)).lineSpacing(5).lineLimit(6).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    if model.needsLogin { Button("去登录") { model.openLogin?() }.controlSize(.small).tint(.orange).buttonStyle(.borderedProminent) }
                     if model.shown != nil { HStack { Button("完成啦") { model.finish() }; Button("5 分钟后") { model.snoozeFive() } }.controlSize(.small) }
                     HStack { Button("接下来呢？") { model.describeNext() }; Spacer(); Button("日程设置") { model.openSettings?() } }.buttonStyle(.borderless).font(.system(size: 11))
                 }.padding(16).frame(width: 300).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.75), lineWidth: 1)).shadow(color: .black.opacity(0.10), radius: 8, y: 3)
                 Image(systemName: "arrowtriangle.down.fill").foregroundColor(Color(nsColor: .windowBackgroundColor)).font(.system(size: 15)).offset(y: -4)
             }
             LittlePet().onTapGesture { if model.bubble { model.bubble = false } else { model.describeNext() } }.help("点我说话；拖动可移动桌宠")
-            HStack(spacing: 16) { Text(model.enabled ? "小序陪着你" : "提醒已暂停").font(.system(size: 10)); Button { model.openSettings?() } label: { Image(systemName: "gearshape") }.buttonStyle(.plain).accessibilityLabel("打开日程设置") }.foregroundColor(.secondary).padding(.bottom, 8)
+            HStack(spacing: 16) { Text(model.needsLogin ? "云端日程需要登录" : model.enabled ? "小序陪着你" : "提醒已暂停").font(.system(size: 10)).foregroundColor(model.needsLogin ? .orange : .secondary); Button { model.openSettings?() } label: { Image(systemName: "gearshape") }.buttonStyle(.plain).accessibilityLabel("打开日程设置") }.foregroundColor(.secondary).padding(.bottom, 8)
         }.padding(10).frame(width: 340, height: 460)
     }
 }
@@ -144,6 +157,7 @@ struct PetView: View {
     var syncTimer: Timer?
     var syncing = false
     var retryTicks = 0
+    var loginWatch: AnyCancellable?
     let model = PetModel()
     func applicationDidFinishLaunching(_ notification: Foundation.Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -153,11 +167,15 @@ struct PetView: View {
         panel.contentView = NSHostingView(rootView: PetView(model: model))
         if !panel.setFrameUsingName("CarlPetPanel"), let screen = NSScreen.main { panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - 360, y: screen.visibleFrame.minY + 20)) }
         panel.setFrameAutosaveName("CarlPetPanel")
-        panel.orderFrontRegardless(); model.openSettings = { [weak self] in self?.showSettings() }
+        panel.orderFrontRegardless(); model.openSettings = { [weak self] in self?.showSettings() }; model.openLogin = { [weak self] in self?.showLogin() }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.image = NSImage(systemSymbolName: "leaf.fill", accessibilityDescription: "小序桌宠")
-        let menu = NSMenu(); menu.addItem(withTitle: "显示小序", action: #selector(showPet), keyEquivalent: ""); menu.addItem(withTitle: "日程设置", action: #selector(showSettings), keyEquivalent: ","); menu.addItem(withTitle: "测试提醒", action: #selector(test), keyEquivalent: ""); menu.addItem(.separator()); menu.addItem(withTitle: "退出小序", action: #selector(quit), keyEquivalent: "q")
+        let menu = NSMenu(); menu.addItem(withTitle: "显示小序", action: #selector(showPet), keyEquivalent: ""); menu.addItem(withTitle: "日程设置", action: #selector(showSettings), keyEquivalent: ","); menu.addItem(withTitle: "登录云端日程", action: #selector(showLogin), keyEquivalent: ""); menu.addItem(withTitle: "测试提醒", action: #selector(test), keyEquivalent: ""); menu.addItem(.separator()); menu.addItem(withTitle: "退出小序", action: #selector(quit), keyEquivalent: "q")
         for item in menu.items { item.target = self }; status.menu = menu
+        loginWatch = model.$needsLogin.sink { [weak self] needs in
+            self?.status.button?.image = NSImage(systemSymbolName: needs ? "exclamationmark.circle.fill" : "leaf.fill", accessibilityDescription: needs ? "小序：云端日程需要登录" : "小序桌宠")
+            self?.status.button?.contentTintColor = needs ? .systemOrange : nil
+        }
         let savedURL = UserDefaults.standard.string(forKey: "feedURL") ?? Bundle.main.object(forInfoDictionaryKey: "CarlAgendaURL") as? String ?? ""
         if !savedURL.isEmpty { connect(savedURL, show: false) }
         syncTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.pullCloud() } }
@@ -165,6 +183,10 @@ struct PetView: View {
     }
     @objc func showPet() { panel.orderFrontRegardless(); model.describeNext() }
     @objc func quit() { NSApp.terminate(nil) }
+    @objc func showLogin() {
+        let saved = UserDefaults.standard.string(forKey: "feedURL") ?? Bundle.main.object(forInfoDictionaryKey: "CarlAgendaURL") as? String ?? ""
+        if saved.isEmpty { showSettings() } else { connect(saved, show: true) }
+    }
     @objc func test() { panel.orderFrontRegardless(); model.testReminder() }
     @objc func showSettings() {
         if settings == nil {
@@ -198,19 +220,33 @@ struct PetView: View {
     func pullCloud() {
         guard !syncing, let web = webView, let source = URL(string: UserDefaults.standard.string(forKey: "feedURL") ?? "") else { return }
         guard let current = web.url, current.host == source.host, current.scheme == source.scheme, current.port == source.port else {
+            if !web.isLoading, web.url != nil { model.setNeedsLogin(true) }
             retryTicks += 1
             if retryTicks >= 10, !web.isLoading, webWindow?.isVisible != true { retryTicks = 0; web.load(URLRequest(url: source)) }
             return
         }
         syncing = true
-        web.callAsyncJavaScript("const r = await fetch('/api/agenda', {cache:'no-store'}); if (!r.ok) throw new Error('连接失败'); return await r.text();", arguments: [:], in: nil, in: .page) { [weak self] outcome in
+        web.callAsyncJavaScript("const r = await fetch('/api/agenda', {cache:'no-store'}); if (r.status === 401 || r.status === 403) return '__AUTH__'; if (!r.ok) throw new Error('连接失败'); return await r.text();", arguments: [:], in: nil, in: .page) { [weak self] outcome in
             guard let self = self else { return }; self.syncing = false
+            if case .success(let result) = outcome, result as? String == "__AUTH__" { self.model.setNeedsLogin(true); self.model.syncStatus = "云端日程需要登录；本机提醒仍运行。"; return }
             guard case .success(let result) = outcome, let json = result as? String, let data = json.data(using: .utf8) else { self.model.syncStatus = "云端未同步；请连接日程页完成登录。本机提醒仍运行。"; self.retryTicks = 10; return }
             do {
                 let remote = try JSONDecoder().decode(AgendaStore.self, from: data)
                 if remote.revision != self.model.store.revision || remote.revision == nil { try self.model.accept(data, merge: true, fromCloud: true) }
-                self.model.syncStatus = "云端已连接 · 每 30 秒同步一次"; self.model.tick()
+                self.model.syncStatus = "云端日程已存到本机 · 回执发送中"
+                self.sendReceipt(web, revision: remote.revision)
+                if self.model.needsLogin { self.model.setNeedsLogin(false); self.webWindow?.close(); self.model.say("云端日程连上啦。\n之后我每 30 秒自动同步一次。") }
+                self.model.tick()
             } catch { self.model.syncStatus = "云端未同步，可能需要登录；继续使用本机日程。" }
+        }
+    }
+    func sendReceipt(_ web: WKWebView, revision: String?) {
+        let receipt: [String: Any] = ["deviceId": PetModel.deviceId, "revision": revision ?? NSNull(), "remindersEnabled": model.enabled, "appVersion": "1.1.0"]
+        guard let body = try? JSONSerialization.data(withJSONObject: receipt), let text = String(data: body, encoding: .utf8) else { return }
+        web.callAsyncJavaScript("const r = await fetch('/api/sync-receipt', {method: 'POST', cache: 'no-store', headers: {'Content-Type': 'application/json'}, body}); return r.ok;", arguments: ["body": text], in: nil, in: .page) { [weak self] outcome in
+            guard let self = self else { return }
+            if case .success(let ok) = outcome, ok as? Bool == true { self.model.syncStatus = "云端已连接 · 每 30 秒同步一次" }
+            else { self.model.syncStatus = "云端日程已存到本机 · 回执未送达，下次同步重试" }
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -230,6 +266,7 @@ struct SettingsView: View {
             HStack { Button("允许系统通知") { model.requestNotifications() }; Button("测试提醒") { model.testReminder() } }
             Divider()
             Text(model.scheduleSummary).font(.system(size: 12))
+            Text("本机安装编号：\(String(PetModel.deviceId.suffix(8)))").font(.system(size: 10)).foregroundColor(.secondary).textSelection(.enabled)
             Button("导入 Carl 的日程 JSON…", action: importFile)
             TextField("HTTPS 云端日程页地址（可选）", text: $feedURL).textFieldStyle(.roundedBorder)
             HStack { Button("连接日程页 / 登录") { connect(feedURL) }; Text(model.syncStatus).font(.system(size: 10)).foregroundColor(.secondary) }
