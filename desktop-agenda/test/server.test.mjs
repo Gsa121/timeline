@@ -4,6 +4,7 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import http from 'node:http';
 import { createAgendaServer } from '../server.mjs';
 
 test('HTTP API persists schedules, prevents lost updates, and validates requests', async t => {
@@ -33,6 +34,19 @@ test('HTTP API persists schedules, prevents lost updates, and validates requests
   const page = await fetch(base); assert.equal(page.status, 200); assert.match(page.headers.get('content-security-policy'), /script-src 'self'/);
   assert.equal((await fetch(`${base}/domain.mjs`)).headers.get('content-type'), 'text/javascript; charset=utf-8');
   const latest = await (await fetch(`${base}/api/agenda`)).json();
-  assert.equal((await request({ revision: latest.revision, day: { ...day, blocks: [] } })).status, 200);
+  const unicodeDay = { ...day, blocks: [{ ...day.blocks[0], title: '中文任务🌱', note: '第一行\n第二行' }] };
+  const bytes = Buffer.from(JSON.stringify({ revision: latest.revision, day: unicodeDay }));
+  const split = bytes.indexOf(Buffer.from('中')) + 1;
+  const chunked = await new Promise((resolve, reject) => {
+    const req = http.request(`${base}/api/day`, { method: 'PUT', headers: { 'Content-Type': 'application/json' } }, async res => {
+      let body = ''; for await (const chunk of res) body += chunk;
+      resolve({ status: res.statusCode, body: JSON.parse(body) });
+    });
+    req.on('error', reject); req.setNoDelay(true); req.write(bytes.subarray(0, split)); setTimeout(() => req.end(bytes.subarray(split)), 20);
+  });
+  assert.equal(chunked.status, 200);
+  assert.deepEqual(chunked.body.days[0].blocks[0], unicodeDay.blocks[0]);
+  const afterUnicode = await (await fetch(`${base}/api/agenda`)).json();
+  assert.equal((await request({ revision: afterUnicode.revision, day: { ...day, blocks: [] } })).status, 200);
   assert.equal((await (await fetch(`${base}/api/agenda`)).json()).days[0].blocks.length, 0);
 });
