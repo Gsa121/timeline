@@ -170,7 +170,7 @@ function addEditorRow(block = { id: crypto.randomUUID(), start: '08:30', end: '0
   const kindLabel = text('label', '类型'), select = document.createElement('select'); select.name = 'kind';
   for (const [value, label] of Object.entries(KINDS)) { const option = text('option', label); option.value = value; select.append(option); } select.value = block.kind; kindLabel.append(select); row.append(kindLabel);
   const remove = text('button', '移除', 'text-button'); remove.type = 'button'; remove.setAttribute('aria-label', `移除${block.title || '时间块'}`); remove.onclick = () => { row.remove(); editorDirty = true; }; row.append(remove);
-  const note = text('label', '备注（选填）', 'note-input'), input = document.createElement('input'); input.name = 'note'; input.value = block.note; input.maxLength = 500; note.append(input); row.append(note);
+  const note = text('label', '备注（选填）', 'note-input'), input = document.createElement('textarea'); input.name = 'note'; input.value = block.note; input.maxLength = 500; input.rows = 2; note.append(input); row.append(note);
   $('edit-rows').append(row);
 }
 function loadEditorDate() {
