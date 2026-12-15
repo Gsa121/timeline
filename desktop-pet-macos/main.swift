@@ -28,13 +28,14 @@ import UniformTypeIdentifiers
         completed = Set(UserDefaults.standard.stringArray(forKey: "completed") ?? [])
         super.init()
         UNUserNotificationCenter.current().delegate = self
-        let initial = (try? Data(contentsOf: file)) ?? Bundle.main.url(forResource: "initial-agenda", withExtension: "json").flatMap { try? Data(contentsOf: $0) }
-        if let data = initial { do { try accept(data, merge: false); describeNext() } catch { message = "日程暂时读不出来，请在设置中重新导入。" } }
+        let cached = try? Data(contentsOf: file)
+        let initial = cached ?? Bundle.main.url(forResource: "initial-agenda", withExtension: "json").flatMap { try? Data(contentsOf: $0) }
+        if let data = initial { do { try accept(data, merge: false, fromCache: cached != nil); describeNext() } catch { message = "日程暂时读不出来，请在设置中重新导入。" } }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         RunLoop.main.add(timer!, forMode: .common)
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
     }
-    func accept(_ data: Data, merge: Bool, fromCloud: Bool = false) throws {
+    func accept(_ data: Data, merge: Bool, fromCloud: Bool = false, fromCache: Bool = false) throws {
         guard data.count <= 2_000_000 else { throw NSError(domain: "CarlPet", code: 2, userInfo: [NSLocalizedDescriptionKey: "日程文件过大。"]) }
         let incoming = try AgendaClock.validate(JSONDecoder().decode(AgendaStore.self, from: data))
         let incomingDates = Set(incoming.days.map(\.date))
@@ -43,7 +44,7 @@ import UniformTypeIdentifiers
         let encoded = try JSONEncoder().encode(next)
         try encoded.write(to: file, options: .atomic)
         store = next
-        let cloudDates = fromCloud ? incomingDates : (merge ? previousCloud.subtracting(incomingDates) : [])
+        let cloudDates = fromCloud ? incomingDates : fromCache ? previousCloud : merge ? previousCloud.subtracting(incomingDates) : []
         UserDefaults.standard.set(Array(cloudDates).sorted(), forKey: "cloudDates")
         let count = next.days.reduce(0) { $0 + $1.blocks.count }
         scheduleSummary = "已保存 \(next.days.count) 天、\(count) 个时间块（北京时间）。"
