@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { once } from 'node:events';
+import { createAgendaServer } from '../server.mjs';
+
+test('HTTP API persists schedules, prevents lost updates, and validates requests', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'agenda-test-'));
+  const dataFile = join(dir, 'agenda.json');
+  const server = await createAgendaServer({ dataFile });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); await rm(dir, { recursive: true }); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const request = (body, headers = {}) => fetch(`${base}/api/day`, { method: 'PUT', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const original = await (await fetch(`${base}/api/agenda`)).json();
+  const day = { date: '2026-12-16', blocks: [{ id: 'a', start: '08:30', end: '09:00', title: '<script>alert(1)</script>', note: '', kind: 'focus' }] };
+  assert.deepEqual(original.days, []);
+  const result = await request({ revision: original.revision, day }); assert.equal(result.status, 200);
+  const saved = await result.json();
+  assert.equal(saved.days[0].blocks[0].title, day.blocks[0].title);
+  assert.deepEqual(JSON.parse(await readFile(dataFile, 'utf8')), saved);
+  assert.equal((await request({ revision: original.revision, day })).status, 409);
+  assert.equal((await request({ revision: saved.revision, day: { ...day, date: 'not-a-date' } })).status, 400);
+  assert.equal((await request({ revision: saved.revision, day }, { Origin: 'https://other.example' })).status, 403);
+  assert.equal((await request({ revision: saved.revision, day }, { 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+  assert.equal((await request({ revision: saved.revision, day }, { 'Content-Type': 'text/plain' })).status, 403);
+  assert.equal((await fetch(`${base}/api/day`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{' })).status, 400);
+  const parallel = await Promise.all([request({ revision: saved.revision, day }), request({ revision: saved.revision, day })]);
+  assert.deepEqual(parallel.map(r => r.status).sort(), [200, 409]);
+  assert.equal((await fetch(`${base}/server.mjs`)).status, 404);
+  const page = await fetch(base); assert.equal(page.status, 200); assert.match(page.headers.get('content-security-policy'), /script-src 'self'/);
+  assert.equal((await fetch(`${base}/domain.mjs`)).headers.get('content-type'), 'text/javascript; charset=utf-8');
+  const latest = await (await fetch(`${base}/api/agenda`)).json();
+  assert.equal((await request({ revision: latest.revision, day: { ...day, blocks: [] } })).status, 200);
+  assert.equal((await (await fetch(`${base}/api/agenda`)).json()).days[0].blocks.length, 0);
+});

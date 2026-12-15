@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#286353"><meta name="apple-mobile-web-app-capable" content="yes">
+  <title>今日有序 · 桌面日程</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials"><link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar"><a class="brand" href="/" aria-label="今日有序首页"><img src="/icon.svg" alt="" width="36" height="36"><span>今日有序<small>留一点从容，给每一天。</small></span></a><div class="top-actions"><span id="clock" class="clock"></span><button id="compact" class="quiet">专注小窗 ↗</button></div></header>
+    <main>
+      <div class="page-heading"><div><p class="eyebrow">YOUR DAILY AGENDA</p><h1>把时间留给重要的事。</h1><p class="muted">一次专注一件事，接下来的安排交给这里。</p></div><button id="enable" class="primary">开启桌面提醒</button></div>
+      <div id="connection-error" class="error" role="alert" hidden></div>
+      <section class="now-card" aria-labelledby="now-heading"><div><span id="now-label" class="eyebrow">此刻 · 给自己一点空间</span><h2 id="now-heading">正在读取日程…</h2><p id="now-detail"></p></div><div class="now-timer"><span id="countdown">—</span><small id="countdown-label">北京时间</small></div></section>
+      <div class="content-grid">
+        <section class="agenda-panel" aria-label="每日时间安排">
+          <div class="agenda-toolbar"><div class="date-controls"><button id="prev" class="icon-button" aria-label="前一天">‹</button><div><h2 id="date-heading">每日安排</h2><span id="date-meta" class="muted"></span></div><button id="next" class="icon-button" aria-label="后一天">›</button></div><div class="toolbar-actions"><button id="today" class="quiet">今天</button><button id="edit" class="quiet">编辑日程</button></div></div>
+          <div id="summary" class="summary"></div><div id="blocks"></div>
+          <div id="empty" class="empty" hidden><span class="empty-symbol">☷</span><h3>这一天，还留着空白。</h3><p>让 Carl 排好时间块，或点击「编辑日程」添加安排。</p><button id="show-next" class="quiet" hidden>查看下一天的安排 →</button></div>
+        </section>
+        <aside>
+          <section class="side-card"><div class="card-heading"><span class="line-icon">◷</span><h3>提醒，不打断</h3></div><p id="permission-status">到点时，提醒你进入下一个时间块。</p><div class="status-line"><span id="reminder-dot" class="dot"></span><strong id="reminder-state">尚未开启</strong><button id="toggle-reminders" class="text-button" hidden>暂停</button></div><label class="sound-option"><input type="checkbox" id="sound"> 同时播放轻提示音</label><button id="test-reminder" class="outline full">测试一条提醒</button><p class="fine-print">请保持页面打开、电脑唤醒。关闭页面、休眠或系统「勿扰」可能使提醒无法送达。</p></section>
+          <section class="side-card work-hours"><p class="eyebrow">你的工作节奏</p><div><span>上午</span><strong>08:30 — 11:30</strong></div><div><span>下午</span><strong>13:30 — 17:30</strong></div><p class="fine-print">11:30 — 13:30 留给午休。<br>所有时间均为北京时间（UTC+8）。</p></section>
+          <div class="sync-info"><span id="sync-status">正在连接日程</span><button id="refresh" class="text-button">刷新</button></div><p class="source-note">日程由 Carl 整理更新，并非飞书实时同步。</p>
+        </aside>
+      </div>
+      <footer><span>有序工作，也好好休息。</span><a href="https://app.devin.ai/sessions/8f65d780045d4d6ba00e99a85f9328f4" target="_blank" rel="noopener">请 Carl 调整日程 ↗</a></footer>
+    </main>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden><div><strong id="toast-title"></strong><p id="toast-body"></p></div><button id="dismiss-toast" class="icon-button" aria-label="关闭提醒">×</button></div>
+  <dialog id="editor"><form id="edit-form"><div class="dialog-heading"><div><p class="eyebrow">为一天留好位置</p><h2>编辑日程</h2></div><button type="button" id="close-editor" class="icon-button" aria-label="关闭编辑器">×</button></div><p class="muted">保存后，其他打开的页面会在 30 秒内更新。</p><label class="date-input">日期<input type="date" id="edit-date" required></label><div id="edit-rows"></div><button type="button" id="add-block" class="outline">＋ 添加时间块</button><p id="edit-error" class="error" role="alert" hidden></p><div class="dialog-footer"><span class="fine-print">只保存所选日期，不改其他日期。</span><button id="save" class="primary" type="submit">保存日程</button></div></form></dialog>
+  <script type="module" src="/app.mjs"></script>
+</body>
+</html>
