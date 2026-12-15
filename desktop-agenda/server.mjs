@@ -33,8 +33,9 @@ export async function createAgendaServer({ dataFile = process.env.AGENDA_DATA_FI
         const origin = req.headers.origin;
         const host = req.headers['x-forwarded-host']?.split(',')[0].trim() || req.headers.host;
         if (origin && new URL(origin).host !== host) return send(403, { error: '不允许跨站更新。' });
-        let body = '';
-        for await (const chunk of req) { body += chunk.toString(); if (Buffer.byteLength(body) > 65536) return send(413, { error: '日程内容过大。' }); }
+        const chunks = []; let size = 0;
+        for await (const chunk of req) { size += chunk.length; if (size > 65536) return send(413, { error: '日程内容过大。' }); chunks.push(chunk); }
+        const body = Buffer.concat(chunks).toString('utf8');
         let input, day;
         try { input = JSON.parse(body); day = validateDay(input.day); } catch (e) { return send(400, { error: e.message }); }
         const operation = writes.then(async () => {
