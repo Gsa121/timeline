@@ -160,7 +160,27 @@ async function refresh() {
     $('connection-error').textContent = '日程同步失败，正在显示上次读取的安排；30 秒后自动重试。'; $('connection-error').hidden = false;
     $('sync-status').textContent = '连接中断 · 稍后自动重试';
     if (initialLoad) { $('now-heading').textContent = '暂时无法读取日程'; $('now-detail').textContent = '请点击刷新，或稍后重试。'; }
-  } finally { refreshPending = false; }
+  } finally { refreshPending = false; void refreshPetStatus(); }
+}
+async function refreshPetStatus() {
+  try {
+    const response = await fetch('/api/sync-status', { cache: 'no-store' });
+    if (!response.ok) throw new Error('无法查询');
+    const status = await response.json();
+    if (!Array.isArray(status.devices)) throw new Error('回执格式错误');
+    $('pet-sync-status').textContent = status.devices.length ? '按设备查看最后成功回传：' : '尚未收到桌宠回执，请在新版桌宠中登录。';
+    $('pet-sync-devices').replaceChildren(...status.devices.map(device => {
+      const row = document.createElement('div'); row.className = 'pet-device';
+      const state = !device.matchesCurrentRevision ? '等待接收新日程' : !device.seenRecently ? '已存最新版 · 近期未回传' : '最新版已保存';
+      row.append(text('strong', `设备 ${device.deviceId.slice(-8)} · ${state}`));
+      const when = new Intl.DateTimeFormat('zh-CN', { timeZone: TIMEZONE, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date(device.lastSuccessAt));
+      row.append(text('p', `最后成功：${when}（北京时间）\n${device.remindersEnabled ? '桌宠提醒开启' : '桌宠提醒已暂停'} · v${device.appVersion}`, 'fine-print'));
+      return row;
+    }));
+  } catch {
+    $('pet-sync-status').textContent = '暂时无法查询桌宠回执，不能确认接收状态。';
+    $('pet-sync-devices').replaceChildren();
+  }
 }
 function addEditorRow(block = { id: crypto.randomUUID(), start: '08:30', end: '09:00', title: '', kind: 'focus', note: '' }) {
   const row = document.createElement('div'); row.className = 'edit-row'; row.dataset.id = block.id;

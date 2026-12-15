@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -49,4 +49,74 @@ test('HTTP API persists schedules, prevents lost updates, and validates requests
   const afterUnicode = await (await fetch(`${base}/api/agenda`)).json();
   assert.equal((await request({ revision: afterUnicode.revision, day: { ...day, blocks: [] } })).status, 200);
   assert.equal((await (await fetch(`${base}/api/agenda`)).json()).days[0].blocks.length, 0);
+});
+
+test('native persistence receipts survive restart and become stale after an agenda update', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'agenda-receipt-test-'));
+  const dataFile = join(dir, 'agenda.json');
+  let server, base;
+  async function start() {
+    server = await createAgendaServer({ dataFile });
+    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    base = `http://127.0.0.1:${server.address().port}`;
+  }
+  await start();
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); await rm(dir, { recursive: true }); });
+  const status = async () => (await fetch(`${base}/api/sync-status`)).json();
+  const post = (body, headers = {}) => fetch(`${base}/api/sync-receipt`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const agenda = await (await fetch(`${base}/api/agenda`)).json();
+  await fetch(base); await fetch(`${base}/api/agenda`);
+  assert.deepEqual((await status()).devices, [], 'web page and agenda reads must not fabricate a pet receipt');
+  const receipt = { deviceId: 'A8AC6E64-4F47-4D46-B2DF-5DD5C371CDE1', revision: agenda.revision,
+    remindersEnabled: true, appVersion: '1.1.0' };
+  assert.equal((await post({ ...receipt, deviceId: 'not-a-device' })).status, 400);
+  assert.equal((await post({ ...receipt, remindersEnabled: 'true' })).status, 400);
+  assert.equal((await post(receipt, { Origin: 'https://other.example' })).status, 403);
+  assert.equal((await post(receipt, { 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+  assert.equal((await post(receipt, { 'Content-Type': 'text/plain' })).status, 403);
+  const accepted = await post({ ...receipt, lastSuccessAt: '2099-01-01T00:00:00.000Z', taskTitle: 'do not store this' });
+  assert.equal(accepted.status, 200);
+  const acknowledgement = await accepted.json();
+  assert.equal(acknowledgement.recorded, true);
+  assert.equal(acknowledgement.matchesCurrentRevision, true);
+  const first = (await status()).devices[0];
+  assert.equal(first.deviceId, receipt.deviceId.toLowerCase());
+  assert.equal(first.lastSuccessAt, acknowledgement.receivedAt);
+  assert.ok(Date.parse(first.lastSuccessAt) <= Date.now());
+  assert.equal(first.seenRecently, true);
+  assert.equal(first.remindersEnabled, true);
+  const savedFile = await readFile(`${dataFile}.sync.json`, 'utf8');
+  assert.doesNotMatch(savedFile, /taskTitle|do not store|2099/);
+  assert.equal((await stat(`${dataFile}.sync.json`)).mode & 0o777, 0o600);
+
+  await post({ ...receipt, remindersEnabled: false });
+  assert.equal((await status()).devices.length, 1, 'one installation retains only its latest receipt');
+  assert.equal((await status()).devices[0].remindersEnabled, false);
+  const otherIds = ['a8ac6e64-4f47-4d46-b2df-5dd5c371cde2', 'a8ac6e64-4f47-4d46-b2df-5dd5c371cde3'];
+  const simultaneous = await Promise.all(otherIds.map(deviceId => post({ ...receipt, deviceId })));
+  assert.ok(simultaneous.every(response => response.ok));
+  assert.equal((await status()).devices.length, 3, 'concurrent devices do not lose each other');
+
+  const changed = await fetch(`${base}/api/day`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision: agenda.revision, day: { date: '2026-01-01', blocks: [] } }) });
+  assert.equal(changed.status, 200);
+  const next = await changed.json();
+  const stale = await status();
+  assert.equal(stale.currentRevision, next.revision);
+  assert.ok(stale.devices.every(device => device.matchesCurrentRevision === false));
+  await new Promise(resolve => server.close(resolve)); await start();
+  assert.deepEqual((await status()).devices.map(device => device.deviceId).sort(),
+    [receipt.deviceId.toLowerCase(), ...otherIds].sort(), 'receipt history persists across server restart');
+  await post({ ...receipt, revision: next.revision });
+  const current = (await status()).devices.find(device => device.deviceId === receipt.deviceId.toLowerCase());
+  assert.equal(current.matchesCurrentRevision, true);
+  assert.equal(current.remindersEnabled, true);
+
+  // A matching revision is not proof a device is still awake or connected.
+  const oldRows = JSON.parse(await readFile(`${dataFile}.sync.json`, 'utf8'));
+  oldRows[0].lastSuccessAt = '2020-01-01T00:00:00.000Z';
+  await writeFile(`${dataFile}.sync.json`, JSON.stringify(oldRows));
+  const aged = (await status()).devices.find(device => device.deviceId === oldRows[0].deviceId);
+  assert.equal(aged.seenRecently, false);
 });
