@@ -56,7 +56,9 @@ function notify(title, body, tag) {
 }
 async function checkReminders() {
   if (read('enabled') !== 'yes') return;
+  if (document.hidden && notificationPermission() !== 'granted') return;
   const run = () => {
+    if (document.hidden && notificationPermission() !== 'granted') return;
     const now = Date.now(), today = chinaDate(new Date(now));
     for (const block of dueBlocks(store.days, now)) {
       const key = reminderKey(today, block);
