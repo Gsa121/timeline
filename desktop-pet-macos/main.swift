@@ -107,24 +107,59 @@ import UniformTypeIdentifiers
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) { completionHandler([.banner, .sound]) }
 }
 
+struct CatEar: Shape { func path(in r: CGRect) -> Path { var p = Path(); p.move(to: CGPoint(x: r.minX, y: r.maxY)); p.addQuadCurve(to: CGPoint(x: r.midX, y: r.minY), control: CGPoint(x: r.minX + r.width * 0.2, y: r.minY + r.height * 0.2)); p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.maxY), control: CGPoint(x: r.maxX - r.width * 0.2, y: r.minY + r.height * 0.2)); p.closeSubpath(); return p } }
+struct CatTail: Shape { func path(in r: CGRect) -> Path { var p = Path(); p.move(to: CGPoint(x: r.minX, y: r.maxY)); p.addCurve(to: CGPoint(x: r.maxX * 0.8, y: r.minY), control1: CGPoint(x: r.maxX, y: r.maxY), control2: CGPoint(x: r.maxX * 1.1, y: r.minY + r.height * 0.3)); return p } }
+struct CatMouth: Shape { func path(in r: CGRect) -> Path { var p = Path(); p.move(to: CGPoint(x: r.minX, y: r.minY)); p.addQuadCurve(to: CGPoint(x: r.midX, y: r.minY), control: CGPoint(x: r.minX + r.width * 0.25, y: r.maxY)); p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: r.maxX - r.width * 0.25, y: r.maxY)); return p } }
+
 struct LittlePet: View {
     @State private var bob = false
+    @State private var sway = false
+    @State private var blink = false
+    private let fur = Color(red: 0.22, green: 0.22, blue: 0.26)
+    private let shade = Color(red: 0.14, green: 0.14, blue: 0.17)
+    private let line = Color(red: 0.10, green: 0.10, blue: 0.12)
+    private let blinkTimer = Timer.publish(every: 4.2, on: .main, in: .common).autoconnect()
     var body: some View {
         ZStack {
-            Ellipse().fill(Color.black.opacity(0.10)).frame(width: 105, height: 14).offset(y: 66)
+            Ellipse().fill(Color.black.opacity(0.10)).frame(width: 120, height: 14).offset(y: 78)
             ZStack {
-                Ellipse().fill(Color(red: 0.45, green: 0.69, blue: 0.50)).frame(width: 42, height: 22).rotationEffect(.degrees(-40)).offset(x: -14, y: -66)
-                Ellipse().fill(Color(red: 0.30, green: 0.56, blue: 0.40)).frame(width: 38, height: 20).rotationEffect(.degrees(30)).offset(x: 15, y: -68)
-                RoundedRectangle(cornerRadius: 5).fill(Color(red: 0.38, green: 0.57, blue: 0.39)).frame(width: 7, height: 27).offset(y: -55)
-                Ellipse().fill(Color(red: 0.93, green: 0.95, blue: 0.85)).frame(width: 128, height: 113).overlay(Ellipse().stroke(Color.white.opacity(0.9), lineWidth: 3))
-                Ellipse().fill(Color(red: 0.88, green: 0.92, blue: 0.76)).frame(width: 44, height: 21).rotationEffect(.degrees(-22)).offset(x: -59, y: 22)
-                Ellipse().fill(Color(red: 0.88, green: 0.92, blue: 0.76)).frame(width: 44, height: 21).rotationEffect(.degrees(22)).offset(x: 59, y: 22)
-                HStack(spacing: 25) { Capsule().frame(width: 7, height: 12); Capsule().frame(width: 7, height: 12) }.foregroundColor(Color(red: 0.19, green: 0.31, blue: 0.25)).offset(y: -4)
-                HStack(spacing: 48) { Ellipse().frame(width: 19, height: 10); Ellipse().frame(width: 19, height: 10) }.foregroundColor(Color(red: 0.92, green: 0.66, blue: 0.59).opacity(0.65)).offset(y: 12)
-                Text("⌣").font(.system(size: 26, weight: .medium)).foregroundColor(Color(red: 0.19, green: 0.31, blue: 0.25)).offset(y: 12)
-                HStack(spacing: 34) { Ellipse().frame(width: 26, height: 14); Ellipse().frame(width: 26, height: 14) }.foregroundColor(Color(red: 0.58, green: 0.73, blue: 0.48)).offset(y: 56)
-            }.offset(y: bob ? -5 : 1)
-        }.frame(width: 180, height: 170).onAppear { withAnimation(.easeInOut(duration: 2.3).repeatForever(autoreverses: true)) { bob = true } }
+                CatTail().stroke(shade, style: StrokeStyle(lineWidth: 16, lineCap: .round)).frame(width: 55, height: 70)
+                    .rotationEffect(.degrees(sway ? 8 : -6), anchor: .bottomLeading).offset(x: 62, y: 28)
+                Ellipse().fill(fur).frame(width: 108, height: 84).offset(y: 40)
+                Ellipse().fill(Color(red: 0.30, green: 0.30, blue: 0.35)).frame(width: 58, height: 50).offset(y: 46)
+                HStack(spacing: 22) { Ellipse().fill(fur).overlay(Ellipse().stroke(shade, lineWidth: 2)); Ellipse().fill(fur).overlay(Ellipse().stroke(shade, lineWidth: 2)) }.frame(width: 86, height: 20).offset(y: 76)
+                ZStack {
+                    CatEar().fill(fur).frame(width: 46, height: 46).rotationEffect(.degrees(-16)).offset(x: -40, y: -44)
+                    CatEar().fill(fur).frame(width: 46, height: 46).rotationEffect(.degrees(16)).offset(x: 40, y: -44)
+                    CatEar().fill(Color(red: 0.80, green: 0.55, blue: 0.62)).frame(width: 24, height: 26).rotationEffect(.degrees(-16)).offset(x: -39, y: -38)
+                    CatEar().fill(Color(red: 0.80, green: 0.55, blue: 0.62)).frame(width: 24, height: 26).rotationEffect(.degrees(16)).offset(x: 39, y: -38)
+                    Ellipse().fill(fur).frame(width: 132, height: 108)
+                    HStack(spacing: 34) {
+                        ForEach(0..<2, id: \.self) { _ in
+                            ZStack { Ellipse().fill(Color(red: 0.98, green: 0.82, blue: 0.30)).frame(width: 16, height: 20); Capsule().fill(line).frame(width: 6, height: 15); Circle().fill(.white).frame(width: 4).offset(x: 3, y: -5) }
+                                .scaleEffect(x: 1, y: blink ? 0.1 : 1)
+                        }
+                    }.offset(y: -2)
+                    HStack(spacing: 58) { Ellipse().frame(width: 18, height: 9); Ellipse().frame(width: 18, height: 9) }.foregroundColor(Color(red: 0.97, green: 0.62, blue: 0.62).opacity(0.55)).offset(y: 16)
+                    CatEar().fill(Color(red: 0.85, green: 0.50, blue: 0.58)).frame(width: 10, height: 7).rotationEffect(.degrees(180)).offset(y: 13)
+                    CatMouth().stroke(line, style: StrokeStyle(lineWidth: 2, lineCap: .round)).frame(width: 20, height: 7).offset(y: 21)
+                    ForEach([-1.0, 1.0], id: \.self) { side in
+                        VStack(spacing: 6) { Capsule().frame(width: 24, height: 1.6).rotationEffect(.degrees(8 * side)); Capsule().frame(width: 26, height: 1.6); Capsule().frame(width: 24, height: 1.6).rotationEffect(.degrees(-8 * side)) }
+                            .foregroundColor(Color.white.opacity(0.45)).offset(x: 56 * side, y: 16)
+                    }
+                    ZStack { Capsule().fill(Color(red: 0.86, green: 0.25, blue: 0.30)).frame(width: 80, height: 9); Circle().fill(Color(red: 0.98, green: 0.80, blue: 0.30)).frame(width: 16).offset(y: 9) }.offset(y: 52)
+                }.offset(y: -18)
+            }.offset(y: bob ? -4 : 1)
+        }
+        .frame(width: 200, height: 210).scaleEffect(0.8).frame(width: 180, height: 170)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 2.3).repeatForever(autoreverses: true)) { bob = true }
+            withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { sway = true }
+        }
+        .onReceive(blinkTimer) { _ in
+            withAnimation(.easeInOut(duration: 0.08)) { blink = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { withAnimation(.easeInOut(duration: 0.08)) { blink = false } }
+        }
     }
 }
 struct PetView: View {
@@ -169,11 +204,11 @@ struct PetView: View {
         panel.setFrameAutosaveName("CarlPetPanel")
         panel.orderFrontRegardless(); model.openSettings = { [weak self] in self?.showSettings() }; model.openLogin = { [weak self] in self?.showLogin() }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        status.button?.image = NSImage(systemSymbolName: "leaf.fill", accessibilityDescription: "小序桌宠")
+        status.button?.image = NSImage(systemSymbolName: "cat.fill", accessibilityDescription: "小序桌宠")
         let menu = NSMenu(); menu.addItem(withTitle: "显示小序", action: #selector(showPet), keyEquivalent: ""); menu.addItem(withTitle: "日程设置", action: #selector(showSettings), keyEquivalent: ","); menu.addItem(withTitle: "登录云端日程", action: #selector(showLogin), keyEquivalent: ""); menu.addItem(withTitle: "测试提醒", action: #selector(test), keyEquivalent: ""); menu.addItem(.separator()); menu.addItem(withTitle: "退出小序", action: #selector(quit), keyEquivalent: "q")
         for item in menu.items { item.target = self }; status.menu = menu
         loginWatch = model.$needsLogin.sink { [weak self] needs in
-            self?.status.button?.image = NSImage(systemSymbolName: needs ? "exclamationmark.circle.fill" : "leaf.fill", accessibilityDescription: needs ? "小序：云端日程需要登录" : "小序桌宠")
+            self?.status.button?.image = NSImage(systemSymbolName: needs ? "exclamationmark.circle.fill" : "cat.fill", accessibilityDescription: needs ? "小序：云端日程需要登录" : "小序桌宠")
             self?.status.button?.contentTintColor = needs ? .systemOrange : nil
         }
         let savedURL = UserDefaults.standard.string(forKey: "feedURL") ?? Bundle.main.object(forInfoDictionaryKey: "CarlAgendaURL") as? String ?? ""
