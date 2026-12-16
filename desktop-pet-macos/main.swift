@@ -240,8 +240,8 @@ struct PetView: View {
                 }.padding(16).frame(width: 300).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.75), lineWidth: 1)).shadow(color: .black.opacity(0.10), radius: 8, y: 3)
                 Image(systemName: "arrowtriangle.down.fill").foregroundColor(Color(nsColor: .windowBackgroundColor)).font(.system(size: 15)).offset(y: -4)
             }
-            LittlePet().onTapGesture { if model.bubble { model.bubble = false } else { model.describeNext() } }.help("点我说话；拖动可移动桌宠")
-            HStack(spacing: 16) { Text(model.needsLogin ? "云端日程需要登录" : model.enabled ? "小序陪着你" : "提醒已暂停").font(.system(size: 10)).foregroundColor(model.needsLogin ? .orange : .secondary); Button { model.openSettings?() } label: { Image(systemName: "gearshape") }.buttonStyle(.plain).accessibilityLabel("打开日程设置") }.foregroundColor(.secondary).padding(.bottom, 8)
+            LittlePet().onTapGesture { if model.bubble { model.bubble = false } else { model.describeNext() } }.contextMenu { Button("日程设置") { model.openSettings?() }; Divider(); Button("退出小序") { NSApp.terminate(nil) } }.help("点我说话；右键可退出；拖动可移动桌宠")
+            HStack(spacing: 16) { Text(model.needsLogin ? "云端日程需要登录" : model.enabled ? "小序陪着你" : "提醒已暂停").font(.system(size: 10)).foregroundColor(model.needsLogin ? .orange : .secondary); Button { model.openSettings?() } label: { Image(systemName: "gearshape") }.buttonStyle(.plain).accessibilityLabel("打开日程设置"); Button("退出") { NSApp.terminate(nil) }.buttonStyle(.plain).font(.system(size: 10)).help("退出小序") }.foregroundColor(.secondary).padding(.bottom, 8)
         }.padding(10).frame(width: 340, height: 460)
     }
 }
@@ -366,7 +366,7 @@ struct SettingsView: View {
             Text("我住在桌面上，按 Carl 排好的日程提醒你。点角色说话，拖动角色移动位置。").font(.system(size: 12)).foregroundColor(.secondary)
             Toggle("开启到点气泡提醒", isOn: $model.enabled).onChange(of: model.enabled) { UserDefaults.standard.set($0, forKey: "reminders") }
             Toggle("播放轻提示音", isOn: $model.sound).onChange(of: model.sound) { UserDefaults.standard.set($0, forKey: "sound") }
-            HStack { Button("允许系统通知") { model.requestNotifications() }; Button("测试提醒") { model.testReminder() } }
+            HStack { Button("允许系统通知") { model.requestNotifications() }; Button("测试提醒") { model.testReminder() }; Spacer(); Button("退出小序") { NSApp.terminate(nil) } }
             Divider()
             Text(model.scheduleSummary).font(.system(size: 12))
             Text("本机安装编号：\(String(PetModel.deviceId.suffix(8)))").font(.system(size: 10)).foregroundColor(.secondary).textSelection(.enabled)
