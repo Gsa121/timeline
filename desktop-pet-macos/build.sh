@@ -9,7 +9,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 xcrun swiftc -O -swift-version 5 -target "$ARCH-apple-macos13.0" AgendaCore.swift main.swift -o "$APP/Contents/MacOS/CarlPet" -framework AppKit -framework SwiftUI -framework UserNotifications -framework WebKit
 cp Info.plist "$APP/Contents/Info.plist"
 if [[ -n "${AGENDA_SEED_FILE:-}" ]]; then cp "$AGENDA_SEED_FILE" "$APP/Contents/Resources/initial-agenda.json"; fi
-if [[ -n "${PET_ART_DIR:-}" ]]; then cp "$PET_ART_DIR/cat-head.png" "$PET_ART_DIR/cat-body.png" "$APP/Contents/Resources/"; fi
+if [[ -n "${PET_ART_DIR:-}" ]]; then cp "$PET_ART_DIR"/cat-[0-9][0-9].png "$APP/Contents/Resources/"; fi
 if [[ -n "${AGENDA_SYNC_URL:-}" ]]; then /usr/libexec/PlistBuddy -c "Add :CarlAgendaURL string $AGENDA_SYNC_URL" "$APP/Contents/Info.plist"; fi
 codesign --force --deep --sign - "$APP"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$PWD/build/CarlPet-$ARCH.zip"

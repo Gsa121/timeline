@@ -170,24 +170,24 @@ struct VectorBoxCat: View {
     }
 }
 struct BoxCatArt: View {
-    let headImage: NSImage
-    let bodyImage: NSImage
+    let frames: [NSImage]
     var angle: Double
     var blink: Bool
     private static let k: CGFloat = 0.38
     private static let origin = CGPoint(x: 157, y: 387)
+    private static let maxAngle = 7.0
     private static func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: (x - origin.x) * k, y: (y - origin.y) * k) }
     private let box = Color(red: 1.0, green: 0.98, blue: 0.40)
     private let ink = Color(red: 0.118, green: 0.118, blue: 0.118)
     var body: some View {
         let s = 270 * Self.k
         let c = Self.p(236 + 135, 386 + 135)
+        let step = 2 * Self.maxAngle / Double(max(frames.count - 1, 1))
+        let index = min(max(Int(((angle + Self.maxAngle) / step).rounded()), 0), frames.count - 1)
         return ZStack {
             PolyShape(points: [Self.p(208, 618), Self.p(553, 618), Self.p(598, 715), Self.p(553, 715), Self.p(553, 910), Self.p(208, 910), Self.p(208, 715), Self.p(163, 715)]).fill(box)
-            Image(nsImage: bodyImage).resizable().interpolation(.high).frame(width: s, height: s).position(c)
-            Ellipse().fill(ink).frame(width: 84 * Self.k, height: 56 * Self.k).position(Self.p(365, 548))
+            Image(nsImage: frames[index]).resizable().interpolation(.high).frame(width: s, height: s).position(c)
             ZStack {
-                Image(nsImage: headImage).resizable().interpolation(.high)
                 ForEach([CGPoint(x: 345, y: 467), CGPoint(x: 395, y: 522)], id: \.x) { e in
                     Circle().fill(ink).frame(width: 50 * Self.k, height: 50 * Self.k)
                         .scaleEffect(x: 1, y: blink ? 1 : 0.001, anchor: .top)
@@ -195,7 +195,7 @@ struct BoxCatArt: View {
                 }
             }
             .frame(width: s, height: s)
-            .rotationEffect(.degrees(angle), anchor: UnitPoint(x: (365 - 236) / 270.0, y: (545 - 386) / 270.0))
+            .rotationEffect(.degrees(Double(index) * step - Self.maxAngle), anchor: UnitPoint(x: (365 - 236) / 270.0, y: (545 - 386) / 270.0))
             .position(c)
         }
         .frame(width: 190, height: 200)
@@ -203,27 +203,28 @@ struct BoxCatArt: View {
 }
 
 struct LittlePet: View {
-    private static let art: (NSImage, NSImage)? = {
-        guard let h = Bundle.main.url(forResource: "cat-head", withExtension: "png").flatMap(NSImage.init(contentsOf:)),
-              let b = Bundle.main.url(forResource: "cat-body", withExtension: "png").flatMap(NSImage.init(contentsOf:)) else { return nil }
-        return (h, b)
+    private static let frames: [NSImage] = {
+        var list: [NSImage] = []
+        while let url = Bundle.main.url(forResource: String(format: "cat-%02d", list.count), withExtension: "png"), let image = NSImage(contentsOf: url) { list.append(image) }
+        return list
     }()
-    @State private var shake = false
     @State private var blink = false
     private let blinkTimer = Timer.publish(every: 4.2, on: .main, in: .common).autoconnect()
     var body: some View {
-        if let (h, b) = Self.art {
-            BoxCatArt(headImage: h, bodyImage: b, angle: shake ? 7 : -7, blink: blink)
-                .onAppear { withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { shake = true } }
-                .onReceive(blinkTimer) { _ in
-                    withAnimation(.easeIn(duration: 0.07)) { blink = true }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) { withAnimation(.easeOut(duration: 0.09)) { blink = false } }
-                }
+        if Self.frames.count > 1 {
+            TimelineView(.periodic(from: .now, by: 1.0 / 30)) { context in
+                BoxCatArt(frames: Self.frames, angle: 7 * sin(context.date.timeIntervalSinceReferenceDate * 2 * .pi / 2.2), blink: blink)
+            }
+            .onReceive(blinkTimer) { _ in
+                withAnimation(.easeIn(duration: 0.07)) { blink = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) { withAnimation(.easeOut(duration: 0.09)) { blink = false } }
+            }
         } else {
             VectorBoxCat()
         }
     }
 }
+
 struct PetView: View {
     @ObservedObject var model: PetModel
     var body: some View {
