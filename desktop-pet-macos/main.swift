@@ -173,20 +173,22 @@ struct BoxCatArt: View {
     let frames: [NSImage]
     var angle: Double
     var blink: Bool
+    var lift: CGFloat = 0
     private static let k: CGFloat = 0.38
     private static let origin = CGPoint(x: 157, y: 387)
-    private static let maxAngle = 7.0
+    private static let minAngle = -20.0
+    private static let maxAngle = 6.0
     private static func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: (x - origin.x) * k, y: (y - origin.y) * k) }
     private let box = Color(red: 1.0, green: 0.98, blue: 0.40)
     private let ink = Color(red: 0.118, green: 0.118, blue: 0.118)
     var body: some View {
         let s = 270 * Self.k
         let c = Self.p(236 + 135, 386 + 135)
-        let step = 2 * Self.maxAngle / Double(max(frames.count - 1, 1))
-        let index = min(max(Int(((angle + Self.maxAngle) / step).rounded()), 0), frames.count - 1)
+        let step = (Self.maxAngle - Self.minAngle) / Double(max(frames.count - 1, 1))
+        let index = min(max(Int(((angle - Self.minAngle) / step).rounded()), 0), frames.count - 1)
         return ZStack {
             PolyShape(points: [Self.p(208, 618), Self.p(553, 618), Self.p(598, 715), Self.p(553, 715), Self.p(553, 910), Self.p(208, 910), Self.p(208, 715), Self.p(163, 715)]).fill(box)
-            Image(nsImage: frames[index]).resizable().interpolation(.high).frame(width: s, height: s).position(c)
+            Image(nsImage: frames[index]).resizable().interpolation(.high).frame(width: s, height: s).position(x: c.x, y: c.y - lift)
             ZStack {
                 ForEach([CGPoint(x: 345, y: 467), CGPoint(x: 395, y: 522)], id: \.x) { e in
                     Circle().fill(ink).frame(width: 50 * Self.k, height: 50 * Self.k)
@@ -195,8 +197,8 @@ struct BoxCatArt: View {
                 }
             }
             .frame(width: s, height: s)
-            .rotationEffect(.degrees(Double(index) * step - Self.maxAngle), anchor: UnitPoint(x: (365 - 236) / 270.0, y: (545 - 386) / 270.0))
-            .position(c)
+            .rotationEffect(.degrees(Self.minAngle + Double(index) * step), anchor: UnitPoint(x: (365 - 236) / 270.0, y: (545 - 386) / 270.0))
+            .position(x: c.x, y: c.y - lift)
         }
         .frame(width: 190, height: 200)
     }
@@ -208,16 +210,28 @@ struct LittlePet: View {
         while let url = Bundle.main.url(forResource: String(format: "cat-%02d", list.count), withExtension: "png"), let image = NSImage(contentsOf: url) { list.append(image) }
         return list
     }()
-    @State private var blink = false
-    private let blinkTimer = Timer.publish(every: 4.2, on: .main, in: .common).autoconnect()
+    private static let rest = -13.0
+    private static let poses: [(t: Double, angle: Double, lift: Double)] = [
+        (0, rest, 0), (3.2, rest, 0), (3.8, -19, 1), (5.0, -19, 1), (5.6, rest, 0), (8.0, rest, 0),
+        (8.6, 4, 0), (9.8, 4, 0), (10.4, rest, 0), (11.0, rest, 0), (11.25, rest, -2.5), (11.5, rest, 0),
+        (11.75, rest, -2.5), (12.0, rest, 0), (13.4, rest, 0), (13.8, rest, 5), (14.6, rest, 5), (15.0, rest, 0), (17.0, rest, 0)
+    ]
+    private static let blinks: [Double] = [1.6, 6.6, 6.9, 12.6, 16.0]
+    static func pose(at time: Double) -> (angle: Double, lift: CGFloat, blink: Bool) {
+        let t = time.truncatingRemainder(dividingBy: poses.last!.t)
+        var angle = rest, lift = 0.0
+        for (a, b) in zip(poses, poses.dropFirst()) where t >= a.t && t <= b.t {
+            let u = (t - a.t) / (b.t - a.t), e = u * u * (3 - 2 * u)
+            angle = a.angle + (b.angle - a.angle) * e; lift = a.lift + (b.lift - a.lift) * e
+        }
+        angle += 0.8 * sin(time * 2 * .pi / 4)
+        return (angle, CGFloat(lift), blinks.contains { t >= $0 && t < $0 + 0.16 })
+    }
     var body: some View {
         if Self.frames.count > 1 {
             TimelineView(.periodic(from: .now, by: 1.0 / 30)) { context in
-                BoxCatArt(frames: Self.frames, angle: 7 * sin(context.date.timeIntervalSinceReferenceDate * 2 * .pi / 2.2), blink: blink)
-            }
-            .onReceive(blinkTimer) { _ in
-                withAnimation(.easeIn(duration: 0.07)) { blink = true }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) { withAnimation(.easeOut(duration: 0.09)) { blink = false } }
+                let p = Self.pose(at: context.date.timeIntervalSinceReferenceDate)
+                BoxCatArt(frames: Self.frames, angle: p.angle, blink: p.blink, lift: p.lift)
             }
         } else {
             VectorBoxCat()
@@ -227,6 +241,7 @@ struct LittlePet: View {
 
 struct PetView: View {
     @ObservedObject var model: PetModel
+    @State private var dragStart: (mouse: NSPoint, origin: NSPoint)?
     var body: some View {
         VStack(spacing: 2) {
             Spacer(minLength: 2)
@@ -240,7 +255,12 @@ struct PetView: View {
                 }.padding(16).frame(width: 300).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.75), lineWidth: 1)).shadow(color: .black.opacity(0.10), radius: 8, y: 3)
                 Image(systemName: "arrowtriangle.down.fill").foregroundColor(Color(nsColor: .windowBackgroundColor)).font(.system(size: 15)).offset(y: -4)
             }
-            LittlePet().onTapGesture { if model.bubble { model.bubble = false } else { model.describeNext() } }.contextMenu { Button("日程设置") { model.openSettings?() }; Divider(); Button("退出小序") { NSApp.terminate(nil) } }.help("点我说话；右键可退出；拖动可移动桌宠")
+            LittlePet().highPriorityGesture(DragGesture(minimumDistance: 3).onChanged { _ in
+                guard let window = NSApp.windows.first(where: { $0.frameAutosaveName == "CarlPetPanel" }) else { return }
+                let mouse = NSEvent.mouseLocation
+                if dragStart == nil { dragStart = (mouse, window.frame.origin) }
+                if let start = dragStart { window.setFrameOrigin(NSPoint(x: start.origin.x + mouse.x - start.mouse.x, y: start.origin.y + mouse.y - start.mouse.y)) }
+            }.onEnded { _ in dragStart = nil }).onTapGesture { if model.bubble { model.bubble = false } else { model.describeNext() } }.contextMenu { Button("日程设置") { model.openSettings?() }; Divider(); Button("退出小序") { NSApp.terminate(nil) } }.help("点我说话；右键可退出；拖动可移动桌宠")
             HStack(spacing: 16) { Text(model.needsLogin ? "云端日程需要登录" : model.enabled ? "小序陪着你" : "提醒已暂停").font(.system(size: 10)).foregroundColor(model.needsLogin ? .orange : .secondary); Button { model.openSettings?() } label: { Image(systemName: "gearshape") }.buttonStyle(.plain).accessibilityLabel("打开日程设置"); Button("退出") { NSApp.terminate(nil) }.buttonStyle(.plain).font(.system(size: 10)).help("退出小序") }.foregroundColor(.secondary).padding(.bottom, 8)
         }.padding(10).frame(width: 340, height: 460)
     }
