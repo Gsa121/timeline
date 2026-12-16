@@ -193,6 +193,11 @@ struct PetView: View {
     var syncing = false
     var retryTicks = 0
     var loginWatch: AnyCancellable?
+    static func symbol(_ name: String, fallback: String, _ label: String) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: label)
+            ?? NSImage(systemSymbolName: fallback, accessibilityDescription: label)
+            ?? NSImage(systemSymbolName: "leaf.fill", accessibilityDescription: label)
+    }
     let model = PetModel()
     func applicationDidFinishLaunching(_ notification: Foundation.Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -204,11 +209,11 @@ struct PetView: View {
         panel.setFrameAutosaveName("CarlPetPanel")
         panel.orderFrontRegardless(); model.openSettings = { [weak self] in self?.showSettings() }; model.openLogin = { [weak self] in self?.showLogin() }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        status.button?.image = NSImage(systemSymbolName: "cat.fill", accessibilityDescription: "小序桌宠")
+        status.button?.image = AppDelegate.symbol("cat.fill", fallback: "pawprint.fill", "小序桌宠")
         let menu = NSMenu(); menu.addItem(withTitle: "显示小序", action: #selector(showPet), keyEquivalent: ""); menu.addItem(withTitle: "日程设置", action: #selector(showSettings), keyEquivalent: ","); menu.addItem(withTitle: "登录云端日程", action: #selector(showLogin), keyEquivalent: ""); menu.addItem(withTitle: "测试提醒", action: #selector(test), keyEquivalent: ""); menu.addItem(.separator()); menu.addItem(withTitle: "退出小序", action: #selector(quit), keyEquivalent: "q")
         for item in menu.items { item.target = self }; status.menu = menu
         loginWatch = model.$needsLogin.sink { [weak self] needs in
-            self?.status.button?.image = NSImage(systemSymbolName: needs ? "exclamationmark.circle.fill" : "cat.fill", accessibilityDescription: needs ? "小序：云端日程需要登录" : "小序桌宠")
+            self?.status.button?.image = (needs ? AppDelegate.symbol("exclamationmark.circle.fill", fallback: "exclamationmark.circle", "小序：云端日程需要登录") : AppDelegate.symbol("cat.fill", fallback: "pawprint.fill", "小序桌宠"))
             self?.status.button?.contentTintColor = needs ? .systemOrange : nil
         }
         let savedURL = UserDefaults.standard.string(forKey: "feedURL") ?? Bundle.main.object(forInfoDictionaryKey: "CarlAgendaURL") as? String ?? ""
