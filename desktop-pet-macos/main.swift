@@ -176,8 +176,8 @@ struct BoxCatArt: View {
     var lift: CGFloat = 0
     private static let k: CGFloat = 0.38
     private static let origin = CGPoint(x: 157, y: 387)
-    private static let minAngle = -20.0
-    private static let maxAngle = 6.0
+    private static let minAngle = -8.0
+    private static let maxAngle = 8.0
     private static func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: (x - origin.x) * k, y: (y - origin.y) * k) }
     private let box = Color(red: 1.0, green: 0.98, blue: 0.40)
     private let ink = Color(red: 0.118, green: 0.118, blue: 0.118)
@@ -190,14 +190,14 @@ struct BoxCatArt: View {
             PolyShape(points: [Self.p(208, 618), Self.p(553, 618), Self.p(598, 715), Self.p(553, 715), Self.p(553, 910), Self.p(208, 910), Self.p(208, 715), Self.p(163, 715)]).fill(box)
             Image(nsImage: frames[index]).resizable().interpolation(.high).frame(width: s, height: s).position(x: c.x, y: c.y - lift)
             ZStack {
-                ForEach([CGPoint(x: 345, y: 467), CGPoint(x: 395, y: 522)], id: \.x) { e in
+                ForEach([CGPoint(x: 296, y: 504), CGPoint(x: 369, y: 506)], id: \.x) { e in
                     Circle().fill(ink).frame(width: 50 * Self.k, height: 50 * Self.k)
                         .scaleEffect(x: 1, y: blink ? 1 : 0.001, anchor: .top)
                         .position(x: (e.x - 236) * Self.k, y: (e.y - 25 - 386) * Self.k + 0.5 * 50 * Self.k)
                 }
             }
             .frame(width: s, height: s)
-            .rotationEffect(.degrees(Self.minAngle + Double(index) * step), anchor: UnitPoint(x: (365 - 236) / 270.0, y: (545 - 386) / 270.0))
+            .rotationEffect(.degrees(Self.minAngle + Double(index) * step), anchor: UnitPoint(x: 110 / 270.0, y: 190 / 270.0))
             .position(x: c.x, y: c.y - lift)
         }
         .frame(width: 190, height: 200)
@@ -210,10 +210,10 @@ struct LittlePet: View {
         while let url = Bundle.main.url(forResource: String(format: "cat-%02d", list.count), withExtension: "png"), let image = NSImage(contentsOf: url) { list.append(image) }
         return list
     }()
-    private static let rest = -13.0
+    private static let rest = 0.0
     private static let poses: [(t: Double, angle: Double, lift: Double)] = [
-        (0, rest, 0), (3.2, rest, 0), (3.8, -19, 1), (5.0, -19, 1), (5.6, rest, 0), (8.0, rest, 0),
-        (8.6, 4, 0), (9.8, 4, 0), (10.4, rest, 0), (11.0, rest, 0), (11.25, rest, -2.5), (11.5, rest, 0),
+        (0, rest, 0), (3.2, rest, 0), (3.8, -7, 1), (5.0, -7, 1), (5.6, rest, 0), (8.0, rest, 0),
+        (8.6, 6, 0), (9.8, 6, 0), (10.4, rest, 0), (11.0, rest, 0), (11.25, rest, -2.5), (11.5, rest, 0),
         (11.75, rest, -2.5), (12.0, rest, 0), (13.4, rest, 0), (13.8, rest, 5), (14.6, rest, 5), (15.0, rest, 0), (17.0, rest, 0)
     ]
     private static let blinks: [Double] = [1.6, 6.6, 6.9, 12.6, 16.0]
@@ -224,7 +224,7 @@ struct LittlePet: View {
             let u = (t - a.t) / (b.t - a.t), e = u * u * (3 - 2 * u)
             angle = a.angle + (b.angle - a.angle) * e; lift = a.lift + (b.lift - a.lift) * e
         }
-        angle += 0.8 * sin(time * 2 * .pi / 4)
+        angle += 0.5 * sin(time * 2 * .pi / 4)
         return (angle, CGFloat(lift), blinks.contains { t >= $0 && t < $0 + 0.16 })
     }
     var body: some View {
@@ -241,7 +241,12 @@ struct LittlePet: View {
 
 struct PetView: View {
     @ObservedObject var model: PetModel
-    @State private var dragStart: (mouse: NSPoint, origin: NSPoint)?
+    static func clamped(_ origin: NSPoint, size: NSSize, screen: NSScreen?) -> NSPoint {
+        guard let area = screen?.visibleFrame else { return origin }
+        let x = size.width >= area.width ? area.minX : min(max(origin.x, area.minX), area.maxX - size.width)
+        let y = size.height >= area.height ? area.maxY - size.height : min(max(origin.y, area.minY), area.maxY - size.height)
+        return NSPoint(x: x, y: y)
+    }
     var body: some View {
         VStack(spacing: 2) {
             Spacer(minLength: 2)
@@ -255,14 +260,37 @@ struct PetView: View {
                 }.padding(16).frame(width: 300).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.75), lineWidth: 1)).shadow(color: .black.opacity(0.10), radius: 8, y: 3)
                 Image(systemName: "arrowtriangle.down.fill").foregroundColor(Color(nsColor: .windowBackgroundColor)).font(.system(size: 15)).offset(y: -4)
             }
-            LittlePet().highPriorityGesture(DragGesture(minimumDistance: 3).onChanged { _ in
-                guard let window = NSApp.windows.first(where: { $0.frameAutosaveName == "CarlPetPanel" }) else { return }
-                let mouse = NSEvent.mouseLocation
-                if dragStart == nil { dragStart = (mouse, window.frame.origin) }
-                if let start = dragStart { window.setFrameOrigin(NSPoint(x: start.origin.x + mouse.x - start.mouse.x, y: start.origin.y + mouse.y - start.mouse.y)) }
-            }.onEnded { _ in dragStart = nil }).onTapGesture { if model.bubble { model.bubble = false } else { model.describeNext() } }.contextMenu { Button("日程设置") { model.openSettings?() }; Divider(); Button("退出小序") { NSApp.terminate(nil) } }.help("点我说话；右键可退出；拖动可移动桌宠")
+            LittlePet().onTapGesture { guard Date().timeIntervalSince(PetPanel.lastDragEnd) > 0.4 else { return }; if model.bubble { model.bubble = false } else { model.describeNext() } }.contextMenu { Button("日程设置") { model.openSettings?() }; Divider(); Button("退出小序") { NSApp.terminate(nil) } }.help("点我说话；右键可退出；拖动可移动桌宠")
             HStack(spacing: 16) { Text(model.needsLogin ? "云端日程需要登录" : model.enabled ? "小序陪着你" : "提醒已暂停").font(.system(size: 10)).foregroundColor(model.needsLogin ? .orange : .secondary); Button { model.openSettings?() } label: { Image(systemName: "gearshape") }.buttonStyle(.plain).accessibilityLabel("打开日程设置"); Button("退出") { NSApp.terminate(nil) }.buttonStyle(.plain).font(.system(size: 10)).help("退出小序") }.foregroundColor(.secondary).padding(.bottom, 8)
         }.padding(10).frame(width: 340, height: 460)
+    }
+}
+
+final class PetPanel: NSPanel {
+    static var lastDragEnd = Date.distantPast
+    private var dragStart: (mouse: NSPoint, origin: NSPoint)?
+    private var dragging = false
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            dragging = false
+            dragStart = event.locationInWindow.y < 250 ? (NSEvent.mouseLocation, frame.origin) : nil
+        case .leftMouseDragged:
+            if let start = dragStart {
+                let mouse = NSEvent.mouseLocation
+                if dragging || hypot(mouse.x - start.mouse.x, mouse.y - start.mouse.y) > 3 {
+                    dragging = true
+                    let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? self.screen ?? NSScreen.main
+                    setFrameOrigin(PetView.clamped(NSPoint(x: start.origin.x + mouse.x - start.mouse.x, y: start.origin.y + mouse.y - start.mouse.y), size: frame.size, screen: screen))
+                    return
+                }
+            }
+        case .leftMouseUp:
+            if dragging { PetPanel.lastDragEnd = Date(); dragging = false }
+            dragStart = nil
+        default: break
+        }
+        super.sendEvent(event)
     }
 }
 
@@ -284,12 +312,13 @@ struct PetView: View {
     let model = PetModel()
     func applicationDidFinishLaunching(_ notification: Foundation.Notification) {
         NSApp.setActivationPolicy(.accessory)
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 460), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel = PetPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 460), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isFloatingPanel = true; panel.level = .floating; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]; panel.hidesOnDeactivate = false
-        panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = false; panel.isMovableByWindowBackground = true
+        panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = false; panel.isMovableByWindowBackground = false
         panel.contentView = NSHostingView(rootView: PetView(model: model))
         if !panel.setFrameUsingName("CarlPetPanel"), let screen = NSScreen.main { panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - 360, y: screen.visibleFrame.minY + 20)) }
         panel.setFrameAutosaveName("CarlPetPanel")
+        panel.setFrameOrigin(PetView.clamped(panel.frame.origin, size: panel.frame.size, screen: NSScreen.screens.first { $0.frame.intersects(panel.frame) } ?? NSScreen.main))
         panel.orderFrontRegardless(); model.openSettings = { [weak self] in self?.showSettings() }; model.openLogin = { [weak self] in self?.showLogin() }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.image = AppDelegate.symbol("cat.fill", fallback: "pawprint.fill", "小序桌宠")
