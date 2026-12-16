@@ -19,7 +19,7 @@ ARCH=arm64 bash build.sh
 ARCH=x86_64 bash build.sh
 ```
 
-输出 `build/CarlPet-arm64.zip` 和 `build/CarlPet-x86_64.zip`。可选 `AGENDA_SEED_FILE=/private/path/agenda.json` 打包私有初始日程，`AGENDA_SYNC_URL=https://…` 预设受登录保护的云端日程页。真实日程不提交到公开仓库，也不发布到公开 Release。
+输出 `build/CarlPet-arm64.zip` 和 `build/CarlPet-x86_64.zip`。可选 `AGENDA_SEED_FILE=/private/path/agenda.json` 打包私有初始日程，`AGENDA_SYNC_URL=https://…` 预设受登录保护的云端日程页，`PET_ART_DIR=/private/path` 放入私有的桌宠形象图（cat-head.png、cat-body.png；没有时用内置矢量小猫）。真实日程不提交到公开仓库，也不发布到公开 Release。
 
 构建只有本地 ad-hoc 签名，没有 Apple Developer ID 公证。向用户分发前应优先完成 Developer ID 签名与公证；未经公证的下载可能被 Gatekeeper 拦截，必须诚实说明，不能声称双击必定可运行，也不要替用户关闭安全机制。
 
